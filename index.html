@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0D5C6B">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="HR&amp;GA">
+  <meta name="pk-build" content="20261124-hrga-workspace-22">
+  <meta name="pk-asset-version" content="20261124-hrga-workspace-22-e75fe17140">
+  <title>HR&GA Workspace</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="assets/img/pwa-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://osjikdsebniwnzancsjl.supabase.co" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"></noscript>
+  <link rel="stylesheet" href="assets/css/app.css?v=20261124-hrga-workspace-22">
+  <link rel="stylesheet" href="assets/css/mitra-theme.css?v=20261124-hrga-workspace-22">
+  <link rel="stylesheet" href="assets/css/workspace.css?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/admin.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/supabase.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/vendor/supabase-js.esm.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/config.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/common.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/cache.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/workspace-logic.js?v=20261124-hrga-workspace-22">
+</head>
+<body class="admin-page">
+  <div id="login-view" class="login-screen">
+    <section class="login-art" aria-label="PT. Mitra Binamandiri Makmur">
+      <img class="login-hero-photo" src="assets/img/login-architecture.jpg" alt="PT. Mitra Binamandiri Makmur headquarters interior" fetchpriority="high" decoding="async">
+      <div class="login-art-scrim" aria-hidden="true"></div>
+      <div class="login-brand-lockup">
+        <img class="brand-logo" src="assets/img/logo-mitra.png" alt="PT. Mitra Binamandiri Makmur">
+        <span>HR&amp;GA Workspace</span>
+      </div>
+      <figure class="login-quote-card">
+        <blockquote class="login-quote-text">The flutter of a butterfly’s wings in the Amazon rainforest can set a storm in motion in California.</blockquote>
+      </figure>
+    </section>
+
+    <section class="login-panel">
+      <div class="login-box">
+        <div class="login-mobile-brand">
+          <img class="brand-logo brand-logo-dark" src="assets/img/logo-mitra.png" alt="PT. Mitra Binamandiri Makmur">
+          <span>HR&amp;GA Workspace</span>
+        </div>
+        <h1>Sign In to Workspace</h1>
+        <form id="login-form" autocomplete="on">
+          <label class="field-label" for="login-user">Employee NIK</label>
+          <input id="login-user" class="input" name="username" autocomplete="username" autocapitalize="characters" spellcheck="false" minlength="3" maxlength="40" required placeholder="Enter Employee NIK (e.g., ST 130116)">
+          <label class="field-label" for="login-pin">PIN</label>
+          <div class="pin-input-wrap">
+            <input id="login-pin" class="input" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,12}" minlength="4" maxlength="12" autocomplete="current-password" required placeholder="Enter PIN">
+            <button type="button" id="toggle-pin-visibility" class="pin-toggle-btn" aria-label="Show PIN" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <button class="btn btn-primary full" type="submit">Sign In <span aria-hidden="true">↗</span></button>
+          <div id="login-error" class="form-error" role="alert"></div>
+        </form>
+        <div class="pwa-login-install-wrap">
+          <button type="button" id="pwa-install-btn-login" data-pwa-install="1" class="pwa-install-topbar-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Install Aplikasi (Desktop / HP)
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="admin-shell" class="admin-shell hidden">
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+    <aside id="workspace-sidebar" class="sidebar" aria-label="Workspace Navigation">
+      <div class="sidebar-brand">
+        <img class="brand-logo" src="assets/img/logo-mitra.png" alt="PT. Mitra Binamandiri Makmur">
+        <div class="sidebar-brand-name">HR&amp;GA <b>Workspace</b></div>
+        <button type="button" id="mobile-nav-close" class="sidebar-mobile-close" aria-label="Close menu">×</button>
+      </div>
+      <nav id="admin-nav" class="side-nav" aria-label="Main navigation">
+        <button class="nav-item active" data-view="dashboard">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg></span>
+          Dashboard
+        </button>
+
+        <div class="nav-accordion" data-group-id="recruitment">
+          <button type="button" class="nav-group-toggle" data-collapse-target="group-recruitment" aria-expanded="true">
+            <span>Recruitment</span>
+            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div id="group-recruitment" class="nav-group-body">
+            <button class="nav-item" data-view="invited">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span>
+              Invited
+            </button>
+            <button class="nav-item" data-view="stage1">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></svg></span>
+              Lead Register
+            </button>
+            <button class="nav-item" data-view="stage2">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M9 12h6"/><path d="M9 16h6"/></svg></span>
+              Candidate List
+            </button>
+            <button class="nav-item" data-view="stage3">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+              DISC Assessment
+            </button>
+            <button class="nav-item" data-view="interview">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+              Interview
+            </button>
+            <button class="nav-item" data-view="tracking">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+              Tracking &amp; Report
+            </button>
+            <button class="nav-item" data-view="print">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></span>
+              Application Print
+            </button>
+          </div>
+        </div>
+
+        <div class="nav-accordion" data-group-id="attendance">
+          <button type="button" class="nav-group-toggle" data-collapse-target="group-attendance" aria-expanded="true">
+            <span>Attendance Suite</span>
+            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div id="group-attendance" class="nav-group-body">
+            <button type="button" class="nav-subgroup-toggle" data-collapse-target="subgroup-staff" aria-expanded="true">
+              <span>Staff</span>
+              <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="subgroup-staff" class="nav-subgroup-body">
+              <button class="nav-item nav-child" data-view="employees">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+                Employee Directory
+              </button>
+              <button class="nav-item nav-child" data-view="contracts">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15l2 2 4-4"/></svg></span>
+                Contracts
+              </button>
+              <button class="nav-item nav-child" data-view="attendanceStaffLeave">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M8 2v4"/><path d="M16 2v4"/><path d="M3 10h18"/><path d="M8 14h4"/></svg></span>
+                Annual Leave
+              </button>
+              <button class="nav-item nav-child" data-view="attendanceUpload">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
+                Attendance Upload
+              </button>
+              <button class="nav-item nav-child" data-view="attendanceStaffManagement">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+                Attendance Management
+              </button>
+              <button class="nav-item nav-child" data-view="attendanceStaffReports">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>
+                Reports
+              </button>
+            </div>
+            <button type="button" class="nav-subgroup-toggle" data-collapse-target="subgroup-drivers" aria-expanded="true">
+              <span>Drivers</span>
+              <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="subgroup-drivers" class="nav-subgroup-body">
+              <button class="nav-item nav-child" data-view="attendanceDriverSchedule">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+                Manual Driver Schedule
+              </button>
+              <button class="nav-item nav-child" data-view="attendanceDriverManagement">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+                Attendance Management
+              </button>
+              <button class="nav-item nav-child" data-view="attendanceDriverReports">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>
+                Reports
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="nav-accordion" data-group-id="vehicle">
+          <button type="button" class="nav-group-toggle" data-collapse-target="group-vehicle" aria-expanded="true">
+            <span>Vehicle Management</span>
+            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div id="group-vehicle" class="nav-group-body">
+            <button class="nav-item" data-view="vehicleDatabase">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13" rx="1"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></span>
+              Vehicle Database
+            </button>
+            <button class="nav-item" data-view="vehicleExpenses">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span>
+              Vehicle Expenses
+            </button>
+            <button class="nav-item" data-view="vehicleReports">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></span>
+              Reports
+            </button>
+          </div>
+        </div>
+
+        <div class="nav-accordion" data-group-id="stationery">
+          <button type="button" class="nav-group-toggle" data-collapse-target="group-stationery" aria-expanded="true">
+            <span>Stationery &amp; ATK</span>
+            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div id="group-stationery" class="nav-group-body">
+            <button class="nav-item" data-view="stationeryInput">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></span>
+              Stock Movement Input
+            </button>
+            <button class="nav-item" data-view="stationeryStock">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>
+              Report ATK
+            </button>
+            <button class="nav-item" data-view="stationeryReports">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></span>
+              Purchase Plan Suggestion
+            </button>
+          </div>
+        </div>
+
+        <div class="nav-accordion" data-group-id="access">
+          <button type="button" class="nav-group-toggle" data-collapse-target="group-access" aria-expanded="true">
+            <span>SYSTEM SETTINGS</span>
+            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div id="group-access" class="nav-group-body">
+            <button class="nav-item" data-view="userManagement">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+              User Management
+            </button>
+            <button class="nav-item" data-view="contractSettings">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/><line x1="9" y1="11" x2="13" y2="11"/></svg></span>
+              Contract Settings
+            </button>
+            <button class="nav-item" data-view="recruitmentSettings">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10"/><path d="M7 13h6"/><path d="M7 17h4"/></svg></span>
+              Recruitment Settings
+            </button>
+            <button class="nav-item" data-view="opsSettings">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg></span>
+              Operations &amp; Formulas
+            </button>
+            <button class="nav-item" data-view="stationeryMaterials">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg></span>
+              Material Management
+            </button>
+            <button class="nav-item" data-view="attendanceCalendar">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
+              Calendar Settings
+            </button>
+            <button class="nav-item" data-view="attendanceStaffHoliday">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M8 2v4"/><path d="M16 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></svg></span>
+              Conditional Holiday Schedule
+            </button>
+            <button class="nav-item" data-view="systemImport">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
+              Data Import
+            </button>
+          </div>
+        </div>
+      </nav>
+      <div class="sidebar-bottom">
+        <button id="logout-btn" class="logout-btn">Sign Out <span aria-hidden="true">↗</span></button>
+      </div>
+    </aside>
+    <main class="admin-main">
+      <header class="admin-topbar">
+        <div class="topbar-left">
+          <button type="button" id="mobile-nav-toggle" class="mobile-nav-toggle" aria-label="Open navigation menu" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div>
+            <div class="topbar-org">PT. Mitra Binamandiri Makmur</div>
+            <div id="page-title" class="topbar-title">Dashboard</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button type="button" id="pwa-install-btn-topbar" data-pwa-install="1" class="pwa-install-topbar-btn" title="Install Aplikasi">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Install App</span>
+          </button>
+          <div class="profile-chip">
+            <span class="profile-avatar">HR</span>
+            <span><b id="admin-name">HR Admin</b><small id="admin-role-label">Superadmin</small></span>
+          </div>
+        </div>
+      </header>
+      <section id="admin-content" class="admin-content"></section>
+    </main>
+  </div>
+  <div id="pwa-update-banner" class="pwa-update-banner hidden" role="status" aria-live="polite">
+    <span>Pembaruan aplikasi tersedia — memuat versi terbaru…</span>
+  </div>
+  <script type="module">
+    const BUILD = '20261124-hrga-workspace-22';
+    const BUILD_KEY = 'portal-karir-static-build';
+    const APP_CACHE_PREFIXES = ['hrga-workspace-app-assets-', 'hrga-workspace-app-shell-', 'portal-karir-app-assets-', 'portal-karir-app-shell-'];
+    let freshToken = '';
+
+    try {
+      const bootUrl = new URL(location.href);
+      if (bootUrl.searchParams.has('_fresh')) {
+        freshToken = bootUrl.searchParams.get('_fresh') || String(Date.now());
+        bootUrl.searchParams.delete('_fresh');
+        history.replaceState(null, '', bootUrl.pathname + bootUrl.search + bootUrl.hash);
+      }
+      const previous = localStorage.getItem(BUILD_KEY);
+      if (previous !== BUILD) {
+        if ('caches' in window) {
+          caches.keys().then(names => Promise.all(
+            names
+              .filter(name => APP_CACHE_PREFIXES.some(prefix => name.startsWith(prefix)) && name !== `hrga-workspace-app-assets-${BUILD}`)
+              .map(name => caches.delete(name))
+          )).catch(() => {});
+        }
+        localStorage.setItem(BUILD_KEY, BUILD);
+      }
+    } catch {}
+
+    window.addEventListener('beforeinstallprompt', event => {
+      event.preventDefault();
+      window.__hrgaDeferredInstallPrompt = event;
+    });
+    window.addEventListener('appinstalled', () => {
+      window.__hrgaPwaInstalled = true;
+      window.__hrgaDeferredInstallPrompt = null;
+    });
+
+    document.getElementById('login-form')?.addEventListener('submit', event => event.preventDefault());
+
+    const freshSuffix = freshToken ? `&_fresh=${encodeURIComponent(freshToken)}` : '';
+    const cacheModUrl = `./assets/js/cache.js?v=${BUILD}${freshSuffix}`;
+    const adminUrl = `./assets/js/admin.js?v=${BUILD}${freshSuffix}`;
+    const [cacheMod] = await Promise.all([
+      import(cacheModUrl),
+      import(adminUrl)
+    ]);
+
+    const deployedMetaVer = document.querySelector('meta[name="pk-asset-version"]')?.content?.trim() || '';
+    const ASSET_VER_KEY = 'hrga-deployed-asset-version';
+    const currentAssetVer = (() => {
+      if (deployedMetaVer && deployedMetaVer !== BUILD) return deployedMetaVer;
+      try {
+        return localStorage.getItem(ASSET_VER_KEY) || deployedMetaVer || BUILD;
+      } catch {
+        return deployedMetaVer || BUILD;
+      }
+    })();
+
+    const checkAndApplyRemoteUpdate = async () => {
+      try {
+        const remote =
+          (await cacheMod.fetchServerAssetVersion({ versionUrl: './api/version' })) ||
+          (await cacheMod.fetchStaticDeployVersion({ versionUrl: './version.json' }));
+        if (remote?.assetVersion) {
+          if (cacheMod.hasBuildMismatch(currentAssetVer, remote)) {
+            try { localStorage.setItem(ASSET_VER_KEY, remote.assetVersion); } catch {}
+            document.getElementById('pwa-update-banner')?.classList.remove('hidden');
+            await cacheMod.performLoopSafeReload({
+              currentBuild: currentAssetVer,
+              nextVersion: remote.assetVersion,
+              currentHref: location.href,
+              preserveDemo: true
+            });
+          } else {
+            try { localStorage.setItem(ASSET_VER_KEY, remote.assetVersion); } catch {}
+          }
+        }
+      } catch {}
+    };
+
+    void checkAndApplyRemoteUpdate();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        void checkAndApplyRemoteUpdate();
+      }
+    });
+
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      Promise.resolve().then(async () => {
+        const reloadKey = `portal-karir-sw-reloaded-${currentAssetVer}`;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (sessionStorage.getItem(reloadKey) !== '1') {
+            sessionStorage.setItem(reloadKey, '1');
+            document.getElementById('pwa-update-banner')?.classList.remove('hidden');
+            location.replace(cacheMod.buildFreshReloadUrl(location.href, { preserveDemo: true }));
+          }
+        });
+        try {
+          const workerUrl = new URL('./sw.js?v=' + BUILD, location.href);
+          const scope = new URL('./', location.href).pathname;
+          const registration = await navigator.serviceWorker.register(workerUrl.href, { scope, updateViaCache: 'none' });
+          registration.update().catch(() => {});
+          if (registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              registration.update().catch(() => {});
+            }
+          });
+        } catch {}
+      });
+    }
+  </script>
+</body>
+</html>

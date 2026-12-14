@@ -1,0 +1,30 @@
+name: Stamp Deploy Version
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  stamp-version:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stamp static asset version
+        run: node scripts/stamp-version.mjs
+      - name: Commit stamped version if changed
+        run: |
+          if ! git diff --quiet -- version.json index.html sw.js; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add version.json index.html sw.js
+            git commit -m "chore: stamp deploy version [skip ci]"
+            git push
+          fi

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="pk-build" content="20261124-hrga-workspace-22">
+  <meta name="theme-color" content="#007850">
+  <title>Application Portal | ReHolz · PT Radin Mitra Lestari</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://osjikdsebniwnzancsjl.supabase.co" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"></noscript>
+  <link rel="stylesheet" href="../../assets/css/app.css?v=20261124-hrga-workspace-22">
+  <link rel="stylesheet" href="../../assets/css/mitra-theme.css?v=20261124-hrga-workspace-22">
+  <link rel="stylesheet" href="../../assets/css/reholz-theme.css?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="../../assets/js/apply-stage1.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="../../assets/js/vacancy-logic.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="../../assets/js/form-schema.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="../../assets/js/supabase.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="../../assets/vendor/supabase-js.esm.js?v=20261124-hrga-workspace-22">
+</head>
+<body class="candidate-page apply-page brand-reholz" data-brand="reholz">
+  <header class="candidate-topbar">
+    <div class="candidate-topbar-inner">
+      <div class="candidate-topbar-brand">
+        <img class="brand-logo" src="../../assets/img/logo-reholz-green.png" alt="ReHolz · PT Radin Mitra Lestari">
+        <span>PT Radin Mitra Lestari</span>
+      </div>
+      <span class="candidate-topbar-meta">Application Portal · Tahap 1</span>
+    </div>
+  </header>
+  <div class="apply-shell">
+    <div class="wrap">
+      <div class="apply-page-head">
+        <h1>Formulir Lamaran Kerja</h1>
+        <p class="apply-page-sub">PT. Radin Mitra Lestari (ReHolz)</p>
+      </div>
+
+      <div id="formArea">
+        <div class="stepmeta"><span id="stepLabel">Data kandidat</span><span id="stepCount">1 / 3</span></div>
+        <div class="progress"><div class="bar" id="progressBar"></div></div>
+        <div class="card">
+          <div id="errorBox" class="error"></div>
+          <form id="applicationForm" novalidate>
+            <section class="step" data-title="Data kandidat">
+              <h2 class="section-title">Data kandidat</h2>
+              <div id="step1Fields"></div>
+            </section>
+
+            <section class="step hidden" data-title="Pengalaman kerja">
+              <h2 class="section-title">Pengalaman kerja</h2>
+              <div id="dynamicFields"></div>
+            </section>
+
+            <section class="step hidden" data-title="CV &amp; konfirmasi">
+              <h2 class="section-title">CV &amp; konfirmasi</h2>
+              <div class="field">
+                <label for="cv">Upload CV</label>
+                <div class="filebox">
+                  <input id="cv" type="file" accept=".pdf,.doc,.docx" required>
+                  <div class="filehint">PDF, DOC, DOCX · Maksimal 5 MB</div>
+                </div>
+              </div>
+              <div class="field">
+                <label class="confirm-box" for="confirm">
+                  <input id="confirm" type="checkbox" required>
+                  <span>Saya menyatakan data yang saya isi benar dan dapat dipertanggungjawabkan.</span>
+                </label>
+              </div>
+            </section>
+
+            <div class="actions" id="navActions">
+              <button type="button" class="secondary hidden" id="backBtn">Kembali</button>
+              <button type="button" class="primary" id="nextBtn">Lanjutkan</button>
+              <button type="submit" class="primary hidden" id="submitBtn">Kirim lamaran</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div id="resultArea" class="card hidden">
+        <div class="success">
+          <div class="symbol" id="resultSymbol">✓</div>
+          <h2 id="resultTitle">Lamaran Berhasil Terkirim</h2>
+          <p id="resultStatus" class="status-required">WAJIB KONFIRMASI WA</p>
+          <a id="waLink" class="wa" target="_blank" rel="noopener noreferrer">Konfirmasi WhatsApp HR</a>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="../../assets/js/apply-stage1.js?v=20261124-hrga-workspace-22"></script>
+</body>
+</html>

@@ -1,0 +1,133 @@
+/* PT. Radin Mitra Lestari (ReHolz) — Architectural Forest & Amber Brand Theme */
+body.brand-reholz {
+  --brand: #007850;
+  --brand-dark: #004C33;
+  --brand-deep: #003D29;
+  --brand-soft: #EAF3ED;
+  --accent-warm: #B77932;
+
+  --teal: #007850;
+  --teal-dark: #004C33;
+  --teal-soft: #EAF3ED;
+
+  --canvas: #F4F8F5;
+  --surface-subtle: #F4FAF6;
+  --line: #DCE7DE;
+  --line-strong: #9CC2AB;
+
+  --ink: #1E2B23;
+  --ink-2: #33463A;
+  --muted: #5E6E63;
+}
+
+body.brand-reholz .candidate-topbar {
+  background: #FFFFFF;
+  border-bottom: 2px solid #007850;
+  box-shadow: 0 1px 6px rgba(0, 61, 41, 0.06);
+}
+
+body.brand-reholz .candidate-topbar-brand .brand-logo {
+  width: 108px;
+  max-height: 30px;
+  filter: none;
+}
+
+body.brand-reholz .candidate-topbar-brand span {
+  border-left-color: #DCE7DE;
+  color: #1E2B23;
+}
+
+body.brand-reholz .candidate-topbar-meta {
+  color: #004C33;
+  font-weight: 600;
+}
+
+body.brand-reholz .apply-page-head h1,
+body.brand-reholz .candidate-title {
+  color: #003D29;
+}
+
+body.brand-reholz .apply-shell .card,
+body.brand-reholz .candidate-card,
+body.brand-reholz .disc-card {
+  border-color: #DCE7DE;
+  box-shadow: 0 8px 24px rgba(0, 61, 41, 0.06);
+}
+
+body.brand-reholz .apply-shell input:focus,
+body.brand-reholz .apply-shell select:focus,
+body.brand-reholz .apply-shell textarea:focus,
+body.brand-reholz .input:focus,
+body.brand-reholz .select:focus,
+body.brand-reholz .textarea:focus {
+  border-color: #007850;
+  box-shadow: 0 0 0 3px rgba(0, 120, 80, 0.14);
+}
+
+body.brand-reholz .apply-shell .progress,
+body.brand-reholz .step-progress {
+  background: #DCE7DE;
+}
+
+body.brand-reholz .apply-shell .bar,
+body.brand-reholz .step-progress > span {
+  background: linear-gradient(90deg, #004C33 0%, #007850 72%, #3FA877 100%);
+}
+
+body.brand-reholz .apply-shell .primary,
+body.brand-reholz .apply-shell .wa,
+body.brand-reholz .btn-primary {
+  background: #007850;
+  border-color: #007850;
+  color: #FFFFFF;
+}
+
+body.brand-reholz .apply-shell .primary:hover:not(:disabled),
+body.brand-reholz .apply-shell .wa:hover,
+body.brand-reholz .btn-primary:hover:not(:disabled) {
+  background: #004C33;
+  border-color: #004C33;
+}
+
+body.brand-reholz .apply-shell .opt input:checked + span,
+body.brand-reholz .choice-chip input:checked + span {
+  border-color: #007850;
+  background: #EAF3ED;
+  color: #004C33;
+}
+
+body.brand-reholz .stage-kicker {
+  color: #B77932;
+}
+
+body.brand-reholz .completion-mark {
+  background: #EAF3ED;
+  border-color: #9CC2AB;
+  color: #007850;
+}
+
+body.brand-reholz .disc-pick.selected-most {
+  background: #004C33;
+  border-color: #004C33;
+  color: #FFFFFF;
+}
+
+body.brand-reholz .disc-pick.selected-least {
+  background: #B77932;
+  border-color: #B77932;
+  color: #FFFFFF;
+}
+
+body.brand-reholz .disc-pick:hover:not(:disabled) {
+  border-color: #007850;
+}
+
+body.brand-reholz .consent-wrap input:checked {
+  accent-color: #007850;
+}
+
+body.brand-reholz .upload-dropzone:hover,
+body.brand-reholz .apply-shell .filebox:hover {
+  border-color: #007850;
+  background: #F4FAF6;
+}

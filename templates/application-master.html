@@ -1,0 +1,1913 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="form-template" content="FORM RECRUITMENT" />
+  <meta name="form-schema-version" content="1.2" />
+  <meta name="form-master-revision" content="20261120-mbm-exec-v5" />
+  <meta name="form-code" content="FRM-HRD-REC-001 Rev.02" />
+  <title>Formulir Lamaran Kerja | PT. Mitra Binamandiri Makmur</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Playfair+Display:ital,wght@0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink-primary: #0f172a;
+      --ink-secondary: #334155;
+      --ink-muted: #64748b;
+      --navy-exec: #0f1e36;
+      --navy-mid: #1a3052;
+      --navy-soft: #f4f6fa;
+      --gold-brass: #b08d57;
+      --gold-light: #d4b475;
+      --gold-wash: #fbf8f1;
+      --line-hairline: #d4dbe4;
+      --line-strong: #94a3b8;
+      --th-bg: #eef2f7;
+      --paper: #ffffff;
+      --desk-bg: #151c28;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--desk-bg);
+      color: var(--ink-primary);
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .font-serif-display { font-family: "Playfair Display", Georgia, serif; }
+    .font-mono-code {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+
+    /* Sticky Standalone Toolbar */
+    .toolbar-shell {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      border-bottom: 1px solid rgba(176, 141, 87, 0.35);
+      background: rgba(11, 21, 38, 0.95);
+      backdrop-filter: blur(8px);
+    }
+    .toolbar-inner {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 10px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+    }
+    .toolbar-brand-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .toolbar-logo {
+      height: 18px;
+      width: auto;
+      display: block;
+      object-fit: contain;
+    }
+    .toolbar-divider {
+      width: 1px;
+      height: 18px;
+      background: rgba(255, 255, 255, 0.25);
+    }
+    .toolbar-brand {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+    .toolbar-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #cbd5e1;
+    }
+    .toolbar-dot { color: var(--gold-brass); }
+    .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border: 1px solid rgba(100, 116, 139, 0.7);
+      border-radius: 4px;
+      background: #15243d;
+      color: #f1f5f9;
+      font: 600 12px/1.2 "Plus Jakarta Sans", sans-serif;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 150ms ease, border-color 150ms ease;
+    }
+    .btn-ghost:hover {
+      background: #1c3050;
+      border-color: rgba(176, 141, 87, 0.75);
+    }
+    .btn-gold {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 15px;
+      border: 1px solid var(--gold-light);
+      border-radius: 4px;
+      background: linear-gradient(180deg, #c8a263 0%, #a67f43 100%);
+      color: #0b1526;
+      font: 700 12px/1.2 "Plus Jakarta Sans", sans-serif;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    }
+    .btn-gold:hover {
+      background: linear-gradient(180deg, #d4b073 0%, #b38c4e 100%);
+    }
+
+    /* Executive A4 Sheet Presentation */
+    .sheets-canvas {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 28px;
+      padding: 28px 16px 48px;
+      background:
+        radial-gradient(circle at 50% 0%, rgba(176, 141, 87, 0.08) 0%, transparent 55%),
+        linear-gradient(180deg, #161e2b 0%, #101620 100%);
+      min-height: calc(100vh - 54px);
+    }
+    .sheet {
+      position: relative;
+      width: 100%;
+      max-width: 920px;
+      background: var(--paper);
+      padding: 30px 36px 46px;
+      box-shadow:
+        0 24px 60px -12px rgba(4, 9, 20, 0.55),
+        0 0 0 1px rgba(255, 255, 255, 0.08);
+      border-radius: 2px;
+      color: var(--ink-primary);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    /* Header */
+    .doc-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 20px;
+      padding-bottom: 12px;
+      border-bottom: 2px solid var(--navy-exec);
+      position: relative;
+    }
+    .doc-header::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -5px;
+      height: 1px;
+      background: var(--gold-brass);
+    }
+    .doc-brand-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+    .doc-logo-mitra {
+      height: 24px;
+      width: auto;
+      display: block;
+      flex-shrink: 0;
+      object-fit: contain;
+    }
+    .doc-brand-divider {
+      width: 1px;
+      height: 36px;
+      background: linear-gradient(180deg, rgba(176, 141, 87, 0.2), rgba(176, 141, 87, 0.85), rgba(176, 141, 87, 0.2));
+      flex-shrink: 0;
+    }
+    .company-title {
+      margin: 0 0 4px;
+      color: var(--navy-exec);
+      font-size: 16.5px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+    .company-detail {
+      color: var(--ink-secondary);
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    .header-badges {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .doc-type {
+      padding: 5px 12px;
+      border: 1px solid var(--navy-exec);
+      background: var(--navy-exec);
+      color: #f8f5ee;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .doc-code {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 10.5px;
+      color: var(--ink-muted);
+      font-weight: 500;
+    }
+    .doc-main-title {
+      margin: 14px 0 10px;
+      color: var(--navy-exec);
+      font-family: "Playfair Display", Georgia, serif;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      line-height: 1.2;
+      text-align: center;
+      text-transform: uppercase;
+    }
+    .roleline {
+      display: grid;
+      grid-template-columns: 168px 1fr;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+      padding: 8px 14px;
+      border: 1px solid var(--line-hairline);
+      background: linear-gradient(90deg, var(--gold-wash) 0%, #f8fafc 45%, #ffffff 100%);
+    }
+    .roleline strong {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--navy-exec);
+    }
+    .roleline input,
+    .roleline textarea.inline-wrap-field {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--navy-exec);
+      border-bottom: 0;
+    }
+
+    /* Sections */
+    .section {
+      margin-top: 12px;
+    }
+    .section-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 28px;
+      padding: 5px 10px;
+      background: var(--navy-exec);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      border-bottom: 1.5px solid var(--gold-brass);
+    }
+    .section-title .letter {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 2px;
+      background: var(--gold-brass);
+      color: #ffffff;
+      font-size: 11.5px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    /* Data Pribadi */
+    .fields {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 24px;
+      row-gap: 6px;
+      margin-top: 8px;
+    }
+    .field {
+      display: grid;
+      grid-template-columns: 38% minmax(0, 1fr);
+      align-items: start;
+      gap: 8px;
+      min-width: 0;
+      min-height: 26px;
+    }
+    .field label {
+      color: var(--ink-secondary);
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.25;
+      padding-top: 4px;
+      padding-bottom: 2px;
+    }
+
+    /* Inputs & Textareas */
+    .sheet input:not([type]),
+    .sheet input[type="text"],
+    .sheet input[type="email"],
+    .sheet input[type="tel"],
+    .sheet input[type="date"],
+    .sheet textarea,
+    .sheet select {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      margin: 0;
+      padding: 3px 4px;
+      border: 0;
+      border-bottom: 1px solid var(--line-hairline);
+      border-radius: 0;
+      outline: none;
+      background: transparent;
+      color: var(--ink-primary);
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.35;
+      transition: border-color 150ms ease, background-color 150ms ease;
+    }
+    .sheet input:focus,
+    .sheet select:focus,
+    .sheet textarea:focus {
+      border-bottom-color: var(--gold-brass);
+      background: var(--gold-wash);
+    }
+    .sheet textarea {
+      resize: vertical;
+      border: 1px solid var(--line-hairline);
+      border-radius: 2px;
+      padding: 8px 10px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      background: #fcfcfd;
+    }
+    .sheet textarea:focus {
+      border-color: var(--gold-brass);
+      background: var(--gold-wash);
+    }
+    .sheet textarea.inline-wrap-field {
+      resize: none;
+      border: 0;
+      border-bottom: 1px solid var(--line-hairline);
+      border-radius: 0;
+      padding: 3px 4px;
+      background: transparent;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.35;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      overflow: hidden;
+      min-height: 24px;
+    }
+    .sheet textarea.inline-wrap-field:focus {
+      border-bottom-color: var(--gold-brass);
+      background: var(--gold-wash);
+    }
+
+    /* Preserved Exact Table Proportions & Flexible Auto-Grow Rows */
+    table.aligned-grid {
+      width: 100%;
+      margin-top: 6px;
+      border-collapse: collapse;
+      table-layout: fixed;
+      border: 1px solid var(--line-strong);
+    }
+    table.aligned-grid th,
+    table.aligned-grid td {
+      min-width: 0;
+      height: 27px;
+      padding: 4px 6px;
+      border: 1px solid var(--line-hairline);
+      vertical-align: middle;
+    }
+    table.aligned-grid th {
+      background: var(--th-bg);
+      color: var(--navy-exec);
+      font-size: 11px;
+      font-weight: 700;
+      text-align: left;
+      letter-spacing: 0.02em;
+      border-bottom: 1.5px solid var(--line-strong);
+    }
+    table.aligned-grid td {
+      font-size: 11.5px;
+      background: #ffffff;
+    }
+    table.aligned-grid tbody tr:nth-child(even) td {
+      background: #fafbfd;
+    }
+    table.aligned-grid td textarea.cell-wrap {
+      width: 100%;
+      border: 0;
+      border-bottom: 0;
+      background: transparent;
+      font-size: 11.5px;
+      font-weight: 500;
+      resize: none;
+      overflow: hidden;
+      min-height: 20px;
+      padding: 2px 2px;
+      display: block;
+      line-height: 1.35;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    table.aligned-grid td textarea.cell-wrap:focus {
+      background: var(--gold-wash);
+    }
+
+    .table-label {
+      font-weight: 700;
+      color: var(--navy-exec);
+      line-height: 1.25;
+    }
+    .subhead {
+      margin: 9px 0 3px;
+      color: var(--navy-exec);
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .marital-status-box {
+      display: grid;
+      grid-template-columns: 41% 59%;
+      align-items: center;
+      border: 1px solid var(--line-strong);
+      border-bottom: none;
+      background: var(--navy-soft);
+      min-height: 30px;
+      padding: 4px 8px;
+    }
+    .marital-label {
+      font-weight: 700;
+      font-size: 11.5px;
+      color: var(--navy-exec);
+    }
+    .inline-options {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 16px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-primary);
+    }
+    .inline-options label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      padding-bottom: 0;
+    }
+    .sheet input[type="checkbox"],
+    .sheet input[type="radio"] {
+      width: 13px;
+      height: 13px;
+      margin: 0;
+      accent-color: var(--navy-exec);
+      cursor: pointer;
+    }
+    .no-major {
+      color: var(--ink-muted);
+      font-size: 12px;
+      text-align: center;
+    }
+    .hobby-box {
+      min-height: 54px;
+      margin-top: 6px;
+      font-size: 12px;
+    }
+    .page-footer {
+      margin-top: 18px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line-hairline);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: var(--ink-muted);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+    }
+
+    /* Page 2 */
+    .continuation-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid var(--navy-exec);
+      position: relative;
+    }
+    .continuation-header::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -5px;
+      height: 1px;
+      background: var(--gold-brass);
+    }
+    .continuation-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .continuation-logo {
+      height: 14px;
+      width: auto;
+      display: block;
+      flex-shrink: 0;
+      object-fit: contain;
+    }
+    .continuation-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--navy-exec);
+      letter-spacing: 0.04em;
+    }
+    .continuation-sub {
+      font-size: 11px;
+      color: var(--ink-muted);
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+    .work-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .work-card {
+      border: 1px solid var(--line-hairline);
+      border-radius: 2px;
+      padding: 8px 12px;
+      background: #ffffff;
+    }
+    .work-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: -8px -12px 8px;
+      padding: 5px 12px;
+      background: var(--th-bg);
+      color: var(--navy-exec);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      border-bottom: 1px solid var(--line-hairline);
+    }
+    .work-fields {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      column-gap: 14px;
+      row-gap: 6px;
+    }
+    .work-field-row {
+      display: flex;
+      flex-direction: column;
+      min-height: 36px;
+    }
+    .work-field-row label {
+      font-size: 10.5px;
+      color: var(--ink-muted);
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+    .work-field-row input,
+    .work-field-row textarea.inline-wrap-field {
+      font-size: 11.5px;
+      padding: 2px 0;
+      border-bottom: 1px solid var(--line-hairline);
+      min-height: 22px;
+    }
+    .expectation-fields {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 24px;
+      row-gap: 6px;
+      margin-top: 8px;
+    }
+    .expectation-fields .wide {
+      grid-column: 1 / -1;
+      grid-template-columns: 18.5% minmax(0, 1fr);
+    }
+    .answer-block { margin-top: 8px; }
+    .answer-block .subhead { margin: 0 0 4px; font-size: 11.5px; }
+    .answer { min-height: 52px; font-size: 11.5px; }
+
+    .declaration {
+      margin-top: 8px;
+      padding: 10px 14px;
+      border: 1px solid var(--line-hairline);
+      background: var(--navy-soft);
+      color: var(--ink-secondary);
+      font-size: 11.5px;
+      line-height: 1.5;
+    }
+    .consent-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      color: var(--ink-primary);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* Executive Attestation Panel & Sleek Electronic Signature Badge */
+    .approval-panel {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: stretch;
+      gap: 18px;
+      margin-top: 12px;
+      padding: 14px 16px;
+      border: 1px solid var(--line-strong);
+      background: linear-gradient(135deg, #fbfcfe 0%, #ffffff 55%, #fbf8f1 100%);
+    }
+    .approval-left {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .approval-label {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--navy-exec);
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+    .sig-preview-wrap {
+      padding: 6px 4px;
+    }
+    .sig-preview-text {
+      font-family: "Playfair Display", Georgia, serif;
+      font-style: italic;
+      font-size: 22px;
+      line-height: 1.2;
+      color: var(--navy-exec);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding-right: 16px;
+    }
+    .sig-underline {
+      width: 192px;
+      height: 8px;
+      color: var(--gold-brass);
+      margin-top: 2px;
+      display: block;
+    }
+    .approval-name-input {
+      font-weight: 700 !important;
+      color: var(--navy-exec) !important;
+      font-size: 13px !important;
+      border-bottom: 1.5px solid var(--line-strong) !important;
+    }
+    .approval-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 4px;
+      font-size: 11px;
+      color: #475569;
+    }
+    .approval-date-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 500;
+    }
+    .approval-date-input {
+      width: auto !important;
+      border-bottom: 1px solid #cbd5e1 !important;
+      padding: 0 !important;
+      font-size: 11px !important;
+    }
+    .status-approved {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 700;
+      color: var(--navy-exec);
+    }
+    .status-pending {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 600;
+      color: #64748b;
+    }
+    .esig-badge {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      border-radius: 4px;
+      border: 1px solid rgba(176, 141, 87, 0.55);
+      background: var(--navy-exec);
+      padding: 12px 16px;
+      color: #ffffff;
+      align-self: center;
+    }
+    .esig-icon-box {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      flex-shrink: 0;
+      border-radius: 4px;
+      border: 1px solid rgba(212, 180, 117, 0.5);
+      background: #162947;
+      color: #e2c68d;
+    }
+    .esig-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+    .esig-sub {
+      margin-top: 2px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10px;
+      color: #e2c68d;
+    }
+
+    @media screen and (max-width: 760px) {
+      .toolbar-meta { display: none; }
+      .sheets-canvas { padding: 14px 10px 32px; gap: 18px; }
+      .sheet { padding: 18px 16px 28px; }
+      .doc-header, .continuation-header { flex-direction: column; align-items: flex-start; }
+      .doc-brand-row { flex-direction: column; align-items: flex-start; gap: 6px; }
+      .doc-brand-divider { display: none; }
+      .header-badges { align-items: flex-start; }
+      .roleline { grid-template-columns: 1fr; gap: 4px; }
+      .fields, .expectation-fields { grid-template-columns: 1fr; }
+      .expectation-fields .wide { grid-template-columns: 38% minmax(0, 1fr); }
+      .work-fields { grid-template-columns: 1fr 1fr; }
+      .work-span-2, .work-span-3 { grid-column: 1 / -1 !important; }
+      .marital-status-box { grid-template-columns: 1fr; gap: 4px; padding: 6px 8px; }
+      .table-scroll-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .table-scroll-wrap table.aligned-grid { min-width: 580px; }
+      .approval-panel { grid-template-columns: 1fr; }
+    }
+
+    /* Hidden synchronous measurement state matching exact A4 print geometry */
+    body.print-measuring .sheets-canvas { display: block !important; padding: 0 !important; margin: 0 !important; }
+    body.print-measuring #applicationForm { display: block !important; width: 210mm !important; }
+    body.print-measuring .sheet {
+      display: flex !important; flex-direction: column !important;
+      width: 210mm !important; max-width: 210mm !important; height: auto !important;
+      padding: 6.5mm 9mm 5.5mm !important; font-size: 9.4px !important; line-height: 1.28 !important;
+      border-radius: 0 !important;
+    }
+    body.print-measuring .doc-header { flex-direction: row !important; align-items: flex-start !important; padding-bottom: 5px !important; }
+    body.print-measuring .doc-brand-row { flex-direction: row !important; align-items: center !important; gap: 11px !important; }
+    body.print-measuring .doc-brand-divider { display: block !important; height: 28px !important; }
+    body.print-measuring .doc-logo-mitra { height: 19px !important; }
+    body.print-measuring .continuation-logo { height: 13px !important; }
+    body.print-measuring .continuation-header { flex-direction: row !important; align-items: center !important; margin-bottom: 5px !important; padding-bottom: 5px !important; }
+    body.print-measuring .header-badges { align-items: flex-end !important; }
+    body.print-measuring .roleline { grid-template-columns: 42mm 1fr !important; padding: 4px 9px !important; margin-bottom: 4px !important; gap: 8px !important; }
+    body.print-measuring .roleline strong { font-size: 9.8px !important; }
+    body.print-measuring .roleline input,
+    body.print-measuring .roleline textarea.inline-wrap-field {
+      font-size: 10.2px !important; font-weight: 700 !important; line-height: 1.24 !important; padding: 1px 2px !important; border-bottom: 0 !important;
+    }
+    body.print-measuring .fields { grid-template-columns: 1fr 1fr !important; column-gap: 16px !important; row-gap: 2px !important; margin-top: 3.5px !important; }
+    body.print-measuring .expectation-fields { grid-template-columns: 1fr 1fr !important; column-gap: 16px !important; row-gap: 2.5px !important; margin-top: 4px !important; }
+    body.print-measuring .expectation-fields .wide { grid-column: 1 / -1 !important; grid-template-columns: 18.5% minmax(0, 1fr) !important; }
+    body.print-measuring .work-fields { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; row-gap: 2.5px !important; column-gap: 10px !important; }
+    body.print-measuring .work-span-2 { grid-column: span 2 !important; }
+    body.print-measuring .work-span-3 { grid-column: span 3 !important; }
+    body.print-measuring .marital-status-box { grid-template-columns: 41% 59% !important; min-height: 19px !important; padding: 1.5px 7px !important; }
+    body.print-measuring .table-scroll-wrap { overflow: visible !important; }
+    body.print-measuring .table-scroll-wrap table.aligned-grid { min-width: 0 !important; width: 100% !important; margin-top: 3px !important; }
+    body.print-measuring .field { min-height: 17px !important; align-items: start !important; }
+    body.print-measuring .field label { font-size: 9px !important; padding: 2px 0 1px !important; }
+    body.print-measuring .sheet input:not([type]),
+    body.print-measuring .sheet input[type="text"],
+    body.print-measuring .sheet input[type="email"],
+    body.print-measuring .sheet input[type="tel"],
+    body.print-measuring .sheet input[type="date"],
+    body.print-measuring .sheet select { font-size: 9.2px !important; padding: 1.5px 2px !important; }
+    body.print-measuring table.aligned-grid th,
+    body.print-measuring table.aligned-grid td { height: 18px !important; padding: 1.5px 4px !important; }
+    body.print-measuring table.aligned-grid td textarea.cell-wrap {
+      min-height: 13px !important; height: auto !important; font-size: 8.9px !important; line-height: 1.22 !important; padding: 1px 2px !important;
+    }
+    body.print-measuring .sheet textarea.inline-wrap-field {
+      min-height: 14px !important; height: auto !important; font-size: 9.2px !important; line-height: 1.24 !important; padding: 1.5px 2px !important;
+    }
+    body.print-measuring .hobby-box { min-height: 11mm !important; height: auto !important; margin-top: 3px !important; padding: 3px 7px !important; font-size: 9.1px !important; line-height: 1.28 !important; }
+    body.print-measuring .answer { min-height: 14mm !important; height: auto !important; padding: 3.5px 7px !important; font-size: 9.1px !important; line-height: 1.28 !important; }
+    body.print-measuring .work-field-row { min-height: 22px !important; }
+    body.print-measuring .work-field-row label { font-size: 8px !important; margin-bottom: 1px !important; }
+    body.print-measuring .work-field-row input,
+    body.print-measuring .work-field-row textarea.inline-wrap-field { font-size: 9px !important; line-height: 1.22 !important; padding: 1px 0 !important; min-height: 14px !important; }
+    body.print-measuring .approval-panel { grid-template-columns: minmax(0, 1fr) auto !important; padding: 7px 11px !important; }
+    body.print-measuring .sheet textarea.inline-wrap-field.approval-name-input { font-size: 10.5px !important; font-weight: 700 !important; }
+    body.print-measuring .approval-date-input { font-size: 8.3px !important; }
+
+    @page { size: A4 portrait; margin: 0; }
+    @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      html, body {
+        width: 100% !important;
+        height: auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+      }
+      .no-print, .toolbar, .toolbar-shell { display: none !important; }
+      .sheets-canvas {
+        display: block !important;
+        width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        background: #ffffff !important;
+        min-height: 0 !important;
+      }
+      #applicationForm {
+        display: block !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      .sheet {
+        display: flex !important;
+        flex-direction: column !important;
+        width: 100% !important;
+        max-width: 210mm !important;
+        min-height: 99.4vh !important;
+        height: auto !important;
+        max-height: none !important;
+        margin: 0 auto !important;
+        padding: 6.5mm 9mm 5.5mm !important;
+        box-shadow: none !important;
+        border: none !important;
+        border-radius: 0 !important;
+        overflow: visible !important;
+        font-size: 9.4px !important;
+        line-height: 1.28 !important;
+        page-break-after: always;
+        break-after: page;
+        page-break-inside: auto;
+        break-inside: auto;
+      }
+      .sheet:last-of-type { page-break-after: auto; break-after: auto; }
+      body.combined-print .sheet {
+        page-break-after: always !important;
+        break-after: page !important;
+      }
+      .doc-header, .continuation-header, .roleline, .field,
+      table.aligned-grid tr, .marital-status-box, .work-card,
+      .answer-block, .declaration, .approval-panel, .page-footer {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      .section-title {
+        break-inside: avoid;
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+      .doc-header { flex-direction: row !important; align-items: flex-start !important; padding-bottom: 5px !important; }
+      .doc-brand-row { flex-direction: row !important; align-items: center !important; gap: 11px !important; }
+      .doc-brand-divider { display: block !important; height: 28px !important; }
+      .doc-logo-mitra { height: 19px !important; }
+      .continuation-logo { height: 13px !important; }
+      .company-title { font-size: 13.5px !important; }
+      .company-detail { font-size: 8.3px !important; line-height: 1.35 !important; }
+      .header-badges { align-items: flex-end !important; }
+      .doc-type { font-size: 9px !important; padding: 3px 8px !important; }
+      .doc-code { font-size: 8px !important; }
+      .doc-main-title { margin: 5px 0 4px !important; font-size: 16px !important; }
+      .roleline { grid-template-columns: 42mm 1fr !important; padding: 4px 9px !important; margin-bottom: 4px !important; gap: 8px !important; }
+      .roleline strong { font-size: 9.8px !important; }
+      .roleline input,
+      .roleline textarea.inline-wrap-field {
+        font-size: 10.2px !important; font-weight: 700 !important; line-height: 1.24 !important; padding: 1px 2px !important; border-bottom: 0 !important;
+      }
+      .section { margin-top: 5.5px !important; }
+      .section.page2-section { margin-top: 7px !important; }
+      .section-title { min-height: 19px !important; padding: 2.5px 8px !important; font-size: 9.4px !important; }
+      .section-title .letter { width: 14px !important; height: 14px !important; font-size: 8.6px !important; }
+      .fields { grid-template-columns: 1fr 1fr !important; column-gap: 16px !important; row-gap: 2px !important; margin-top: 3.5px !important; }
+      .field { min-height: 17px !important; align-items: start !important; }
+      .field label { font-size: 9px !important; padding: 2px 0 1px !important; }
+      .sheet input:not([type]),
+      .sheet input[type="text"],
+      .sheet input[type="email"],
+      .sheet input[type="tel"],
+      .sheet input[type="date"],
+      .sheet select { font-size: 9.2px !important; padding: 1.5px 2px !important; }
+      .table-scroll-wrap { overflow: visible !important; }
+      .table-scroll-wrap table.aligned-grid { min-width: 0 !important; width: 100% !important; margin-top: 3px !important; }
+      table.aligned-grid th, table.aligned-grid td { height: 18px !important; padding: 1.5px 4px !important; }
+      table.aligned-grid th { font-size: 8.4px !important; }
+      table.aligned-grid td { font-size: 9px !important; border-bottom: 0; }
+      table.aligned-grid td textarea.cell-wrap {
+        min-height: 13px !important;
+        height: var(--print-h, auto) !important;
+        font-size: 8.9px !important;
+        line-height: 1.22 !important;
+        padding: 1px 2px !important;
+        border-bottom: 0;
+      }
+      .sheet textarea.inline-wrap-field {
+        min-height: 14px !important;
+        height: var(--print-h, auto) !important;
+        font-size: 9.2px !important;
+        line-height: 1.24 !important;
+        padding: 1.5px 2px !important;
+        border-bottom: 1px solid var(--line-hairline) !important;
+      }
+      .subhead { margin: 4px 0 1.5px !important; font-size: 8.9px !important; }
+      .marital-status-box { grid-template-columns: 41% 59% !important; min-height: 19px !important; padding: 1.5px 7px !important; }
+      .marital-label, .inline-options { font-size: 8.9px !important; }
+      .hobby-box {
+        min-height: 11mm !important;
+        height: var(--print-h, 11.5mm) !important;
+        margin-top: 3px !important;
+        padding: 3px 7px !important;
+        font-size: 9.1px !important;
+        line-height: 1.28 !important;
+      }
+      .continuation-header { flex-direction: row !important; align-items: center !important; margin-bottom: 5px !important; padding-bottom: 5px !important; }
+      .continuation-title { font-size: 11.2px !important; }
+      .continuation-sub { font-size: 8.6px !important; }
+      .work-grid { gap: 5px !important; margin-top: 4px !important; }
+      .work-card { padding: 4px 8px !important; }
+      .work-head { margin: -4px -8px 3.5px !important; padding: 2px 8px !important; font-size: 8.5px !important; }
+      .work-fields { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; row-gap: 2.5px !important; column-gap: 10px !important; }
+      .work-span-2 { grid-column: span 2 !important; }
+      .work-span-3 { grid-column: span 3 !important; }
+      .work-field-row { min-height: 22px !important; }
+      .work-field-row label { font-size: 8px !important; margin-bottom: 1px !important; }
+      .work-field-row input,
+      .work-field-row textarea.inline-wrap-field {
+        font-size: 9px !important;
+        line-height: 1.22 !important;
+        padding: 1px 0 !important;
+        min-height: 14px !important;
+      }
+      .expectation-fields { grid-template-columns: 1fr 1fr !important; row-gap: 2.5px !important; column-gap: 16px !important; margin-top: 4px !important; }
+      .expectation-fields .wide { grid-column: 1 / -1 !important; grid-template-columns: 18.5% minmax(0, 1fr) !important; }
+      .answer-block { margin-top: 4.5px !important; }
+      .answer-block .subhead { font-size: 8.9px !important; margin-bottom: 2px !important; }
+      .answer {
+        min-height: 14mm !important;
+        height: var(--print-h, 14.5mm) !important;
+        padding: 3.5px 7px !important;
+        font-size: 9.1px !important;
+        line-height: 1.28 !important;
+      }
+      .declaration { margin-top: 4.5px !important; padding: 5.5px 9px !important; font-size: 8.6px !important; line-height: 1.36 !important; }
+      .consent-row { margin-top: 4.5px !important; font-size: 9.1px !important; }
+      .approval-panel { grid-template-columns: minmax(0, 1fr) auto !important; margin-top: 5px !important; padding: 7px 11px !important; gap: 12px !important; }
+      .approval-label { font-size: 8.3px !important; margin-bottom: 1.5px !important; }
+      .sig-preview-wrap { padding: 2px 2px !important; }
+      .sig-preview-text { font-size: 16px !important; }
+      .sig-underline { width: 145px !important; height: 6px !important; }
+      .sheet textarea.inline-wrap-field.approval-name-input {
+        font-size: 10.5px !important;
+        font-weight: 700 !important;
+        border-bottom: 1.5px solid var(--line-strong) !important;
+      }
+      .approval-meta-row { font-size: 8.3px !important; padding-top: 2px !important; }
+      .approval-date-input { font-size: 8.3px !important; }
+      .esig-badge { padding: 7px 12px !important; gap: 9px !important; }
+      .esig-icon-box { width: 32px !important; height: 32px !important; }
+      .esig-title { font-size: 9.4px !important; }
+      .esig-sub { font-size: 8.2px !important; }
+      .page-footer {
+        position: static !important;
+        margin-top: auto !important;
+        padding-top: 4px !important;
+        font-size: 8px !important;
+        flex-shrink: 0 !important;
+      }
+      .sheet textarea { resize: none !important; overflow: hidden !important; }
+      input[type="date"][data-print-empty]::-webkit-datetime-edit { color: transparent !important; }
+      input[type="date"]::-webkit-calendar-picker-indicator { display: none !important; }
+      input::placeholder, textarea::placeholder { color: transparent !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="toolbar-shell toolbar no-print">
+    <div class="toolbar-inner">
+      <div class="toolbar-brand-wrap">
+        <img src="data:image/png;base64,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" alt="Mitra Binamandiri Makmur" class="toolbar-logo" />
+        <span class="toolbar-divider" aria-hidden="true"></span>
+        <div class="toolbar-brand">PT. Mitra Binamandiri Makmur</div>
+      </div>
+      <div class="toolbar-meta">
+        <span>Formulir Rekrutmen</span>
+        <span class="toolbar-dot" aria-hidden="true">·</span>
+        <span class="font-mono-code">FRM-HRD-REC-001</span>
+      </div>
+      <div class="toolbar-actions">
+        <button type="button" class="btn-ghost" id="btnLoadSample">Muat Contoh</button>
+        <button type="button" class="btn-ghost" id="btnResetEmpty">Kosongkan Isian</button>
+        <button type="button" class="btn-gold" id="btnPrint">Cetak / Simpan PDF</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="sheets-canvas">
+    <form id="applicationForm" autocomplete="off" data-field-key-policy="id mirrors name; grouped radio inputs use unique ids" data-form-name="FORM RECRUITMENT" data-schema-version="1.2" onsubmit="return false;" style="display:contents;">
+      <!-- HALAMAN 1 -->
+      <section aria-label="Halaman 1 dari 2" class="sheet page1">
+        <header class="doc-header">
+          <div class="doc-brand-row">
+            <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAeAAAABaCAMAAABXLHUAAAADAFBMVEUPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjaK1FAwAAAA/3RSTlMABAosVVZjdHpvYFhMGwgBCU1XYWlaVEAQBQYMOFBOSh8HAw0tXmJkZWZnaGtsbW5qEg4RPV1cWysLKHl4WT8PIoSt3+Po7vDs5tOafyHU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" alt="Logo Mitra Binamandiri Makmur" class="doc-logo-mitra" />
+            <span class="doc-brand-divider" aria-hidden="true"></span>
+            <div>
+              <div class="company-title">PT. MITRA BINAMANDIRI MAKMUR</div>
+              <div class="company-detail">
+                Jl. Raya Gunung Gangsir – Pandaan, Ds. Randupitu, Kec. Gempol, Kab. Pasuruan, Jawa Timur (FACTORY)<br />
+                Tel. 62-343-632266 / 632366 · Fax 62-343-642127 · OFFICE: +62 31 9953 3330 · mitra@mitrabina.com
+              </div>
+            </div>
+          </div>
+          <div class="header-badges">
+            <div class="doc-type">FORM RECRUITMENT</div>
+            <div class="doc-code">FRM-HRD-REC-001 · Rev. 02</div>
+          </div>
+        </header>
+
+        <h1 class="doc-main-title">FORMULIR LAMARAN KERJA</h1>
+
+        <div class="roleline">
+          <strong>Posisi yang dilamar</strong>
+          <textarea aria-label="Posisi yang dilamar" id="posisi" name="posisi" rows="1" class="inline-wrap-field"></textarea>
+        </div>
+
+        <!-- A. DATA PRIBADI -->
+        <section aria-labelledby="heading-a" class="section">
+          <div class="section-title" id="heading-a"><span class="letter">A</span> DATA PRIBADI</div>
+          <div class="fields">
+            <div class="field">
+              <label for="nama">Nama lengkap</label>
+              <textarea id="nama" name="nama" rows="1" class="inline-wrap-field"></textarea>
+            </div>
+            <div class="field">
+              <label for="nik">No. KTP</label>
+              <textarea id="nik" name="nik" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+            </div>
+            <div class="field">
+              <label for="alamat_asal">Alamat asal</label>
+              <textarea id="alamat_asal" name="alamat_asal" rows="1" class="inline-wrap-field"></textarea>
+            </div>
+            <div class="field">
+              <label for="domisili">Domisili sekarang</label>
+              <textarea id="domisili" name="domisili" rows="1" class="inline-wrap-field"></textarea>
+            </div>
+            <div class="field">
+              <label for="tempat_lahir">Tempat lahir</label>
+              <textarea id="tempat_lahir" name="tempat_lahir" rows="1" class="inline-wrap-field"></textarea>
+            </div>
+            <div class="field">
+              <label for="tanggal_lahir">Tanggal lahir</label>
+              <input id="tanggal_lahir" name="tanggal_lahir" type="date" class="tabular-nums" value="" />
+            </div>
+            <div class="field">
+              <label for="umur">Umur (tahun)</label>
+              <textarea id="umur" inputmode="numeric" name="umur" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+            </div>
+            <div class="field">
+              <label>Jenis kelamin</label>
+              <span class="inline-options">
+                <label for="gender_l"><input id="gender_l" name="gender" type="radio" value="L" /> Laki-laki</label>
+                <label for="gender_p"><input id="gender_p" name="gender" type="radio" value="P" /> Perempuan</label>
+              </span>
+            </div>
+            <div class="field">
+              <label for="tinggi">Tinggi badan (cm)</label>
+              <textarea id="tinggi" inputmode="decimal" name="tinggi" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+            </div>
+            <div class="field">
+              <label for="berat">Berat badan (kg)</label>
+              <textarea id="berat" inputmode="decimal" name="berat" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+            </div>
+            <div class="field">
+              <label for="gol_darah">Golongan darah</label>
+              <textarea id="gol_darah" name="gol_darah" rows="1" class="inline-wrap-field"></textarea>
+            </div>
+            <div class="field">
+              <label for="agama">Agama</label>
+              <textarea id="agama" name="agama" rows="1" class="inline-wrap-field"></textarea>
+            </div>
+            <div class="field">
+              <label for="warga_negara">Warga negara</label>
+              <textarea id="warga_negara" name="warga_negara" rows="1" class="inline-wrap-field"></textarea>
+            </div>
+            <div class="field">
+              <label for="telepon">No. telepon / HP</label>
+              <textarea id="telepon" name="telepon" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+            </div>
+            <div class="field">
+              <label for="email">Email</label>
+              <textarea id="email" name="email" rows="1" class="inline-wrap-field"></textarea>
+            </div>
+          </div>
+        </section>
+
+        <!-- B. SUSUNAN KELUARGA -->
+        <section aria-labelledby="heading-b" class="section">
+          <div class="section-title" id="heading-b"><span class="letter">B</span> SUSUNAN KELUARGA</div>
+
+          <div class="subhead">1. Orang tua</div>
+          <div class="table-scroll-wrap">
+            <table class="aligned-grid">
+              <colgroup>
+                <col style="width: 14%;" />
+                <col style="width: 34%;" />
+                <col style="width: 8%;" />
+                <col style="width: 18%;" />
+                <col style="width: 26%;" />
+              </colgroup>
+              <thead>
+                <tr><th>Hubungan</th><th>Nama</th><th>Umur</th><th>Pendidikan</th><th>Pekerjaan</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="table-label">Ayah</td>
+                  <td><textarea aria-label="Nama ayah" id="ayah_nama" name="ayah_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Umur ayah" id="ayah_umur" name="ayah_umur" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pendidikan ayah" id="ayah_pendidikan" name="ayah_pendidikan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan ayah" id="ayah_pekerjaan" name="ayah_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">Ibu</td>
+                  <td><textarea aria-label="Nama ibu" id="ibu_nama" name="ibu_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Umur ibu" id="ibu_umur" name="ibu_umur" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pendidikan ibu" id="ibu_pendidikan" name="ibu_pendidikan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan ibu" id="ibu_pekerjaan" name="ibu_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="subhead">2. Saudara kandung (termasuk pelamar)</div>
+          <div class="table-scroll-wrap">
+            <table class="aligned-grid">
+              <colgroup>
+                <col style="width: 14%;" />
+                <col style="width: 27%;" />
+                <col style="width: 7%;" />
+                <col style="width: 8%;" />
+                <col style="width: 18%;" />
+                <col style="width: 26%;" />
+              </colgroup>
+              <thead>
+                <tr><th>No. / Hub</th><th>Nama</th><th>L/P</th><th>Umur</th><th>Pendidikan</th><th>Pekerjaan</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="table-label">Saudara 1</td>
+                  <td><textarea aria-label="Nama saudara 1" id="saudara1_nama" name="saudara1_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jenis kelamin saudara 1" id="saudara1_lp" name="saudara1_lp" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Umur saudara 1" id="saudara1_umur" name="saudara1_umur" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pendidikan saudara 1" id="saudara1_pendidikan" name="saudara1_pendidikan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan saudara 1" id="saudara1_pekerjaan" name="saudara1_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">Saudara 2</td>
+                  <td><textarea aria-label="Nama saudara 2" id="saudara2_nama" name="saudara2_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jenis kelamin saudara 2" id="saudara2_lp" name="saudara2_lp" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Umur saudara 2" id="saudara2_umur" name="saudara2_umur" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pendidikan saudara 2" id="saudara2_pendidikan" name="saudara2_pendidikan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan saudara 2" id="saudara2_pekerjaan" name="saudara2_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">Saudara 3</td>
+                  <td><textarea aria-label="Nama saudara 3" id="saudara3_nama" name="saudara3_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jenis kelamin saudara 3" id="saudara3_lp" name="saudara3_lp" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Umur saudara 3" id="saudara3_umur" name="saudara3_umur" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pendidikan saudara 3" id="saudara3_pendidikan" name="saudara3_pendidikan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan saudara 3" id="saudara3_pekerjaan" name="saudara3_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">Saudara 4</td>
+                  <td><textarea aria-label="Nama saudara 4" id="saudara4_nama" name="saudara4_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jenis kelamin saudara 4" id="saudara4_lp" name="saudara4_lp" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Umur saudara 4" id="saudara4_umur" name="saudara4_umur" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pendidikan saudara 4" id="saudara4_pendidikan" name="saudara4_pendidikan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan saudara 4" id="saudara4_pekerjaan" name="saudara4_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="subhead">3. Status perkawinan &amp; 4. Suami / istri dan anak</div>
+          <div class="table-scroll-wrap">
+            <div class="marital-status-box">
+              <span class="marital-label">Status perkawinan:</span>
+              <div class="inline-options">
+                <label for="status_kawin_belum_kawin"><input id="status_kawin_belum_kawin" name="status_kawin" type="radio" value="Belum kawin" /> Belum kawin</label>
+                <label for="status_kawin_kawin"><input id="status_kawin_kawin" name="status_kawin" type="radio" value="Kawin" /> Kawin</label>
+                <label for="status_kawin_cerai_hidup"><input id="status_kawin_cerai_hidup" name="status_kawin" type="radio" value="Cerai hidup" /> Cerai hidup</label>
+                <label for="status_kawin_cerai_mati"><input id="status_kawin_cerai_mati" name="status_kawin" type="radio" value="Cerai mati" /> Cerai mati</label>
+              </div>
+            </div>
+
+            <table class="aligned-grid" style="margin-top: 0;">
+              <colgroup>
+                <col style="width: 14%;" />
+                <col style="width: 27%;" />
+                <col style="width: 7%;" />
+                <col style="width: 8%;" />
+                <col style="width: 18%;" />
+                <col style="width: 26%;" />
+              </colgroup>
+              <thead>
+                <tr><th>Hubungan</th><th>Nama</th><th>L/P</th><th>Umur</th><th>Pendidikan</th><th>Pekerjaan</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="table-label">Suami / Istri</td>
+                  <td><textarea aria-label="Nama pasangan" id="pasangan_nama" name="pasangan_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jenis kelamin pasangan" id="pasangan_lp" name="pasangan_lp" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Umur pasangan" id="pasangan_umur" name="pasangan_umur" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pendidikan pasangan" id="pasangan_pendidikan" name="pasangan_pendidikan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan pasangan" id="pasangan_pekerjaan" name="pasangan_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">Anak 1</td>
+                  <td><textarea aria-label="Nama anak 1" id="anak1_nama" name="anak1_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jenis kelamin anak 1" id="anak1_lp" name="anak1_lp" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Umur anak 1" id="anak1_umur" name="anak1_umur" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pendidikan anak 1" id="anak1_pendidikan" name="anak1_pendidikan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan anak 1" id="anak1_pekerjaan" name="anak1_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">Anak 2</td>
+                  <td><textarea aria-label="Nama anak 2" id="anak2_nama" name="anak2_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jenis kelamin anak 2" id="anak2_lp" name="anak2_lp" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Umur anak 2" id="anak2_umur" name="anak2_umur" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pendidikan anak 2" id="anak2_pendidikan" name="anak2_pendidikan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan anak 2" id="anak2_pekerjaan" name="anak2_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">Anak 3</td>
+                  <td><textarea aria-label="Nama anak 3" id="anak3_nama" name="anak3_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jenis kelamin anak 3" id="anak3_lp" name="anak3_lp" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Umur anak 3" id="anak3_umur" name="anak3_umur" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pendidikan anak 3" id="anak3_pendidikan" name="anak3_pendidikan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan anak 3" id="anak3_pekerjaan" name="anak3_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- C. PENDIDIKAN FORMAL -->
+        <section aria-labelledby="heading-c" class="section">
+          <div class="section-title" id="heading-c"><span class="letter">C</span> PENDIDIKAN FORMAL</div>
+          <div class="table-scroll-wrap">
+            <table class="aligned-grid">
+              <colgroup>
+                <col style="width: 14%;" />
+                <col style="width: 34%;" />
+                <col style="width: 15%;" />
+                <col style="width: 21%;" />
+                <col style="width: 16%;" />
+              </colgroup>
+              <thead>
+                <tr><th>Tingkat</th><th>Nama Instansi</th><th>Kota</th><th>Jurusan</th><th>Tahun Lulus</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="table-label">SD</td>
+                  <td><textarea aria-label="Nama instansi SD" id="sd_instansi" name="sd_instansi" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Kota SD" id="sd_kota" name="sd_kota" rows="1" class="cell-wrap"></textarea></td>
+                  <td class="no-major">—</td>
+                  <td><textarea aria-label="Tahun lulus SD" id="sd_lulus" name="sd_lulus" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">SMP</td>
+                  <td><textarea aria-label="Nama instansi SMP" id="smp_instansi" name="smp_instansi" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Kota SMP" id="smp_kota" name="smp_kota" rows="1" class="cell-wrap"></textarea></td>
+                  <td class="no-major">—</td>
+                  <td><textarea aria-label="Tahun lulus SMP" id="smp_lulus" name="smp_lulus" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">SMA / Sederajat</td>
+                  <td><textarea aria-label="Nama instansi SMA" id="sma_instansi" name="sma_instansi" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Kota SMA" id="sma_kota" name="sma_kota" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jurusan SMA" id="sma_jurusan" name="sma_jurusan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Tahun lulus SMA" id="sma_lulus" name="sma_lulus" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">Diploma (D1–D4)</td>
+                  <td><textarea aria-label="Nama instansi Diploma" id="diploma_instansi" name="diploma_instansi" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Kota Diploma" id="diploma_kota" name="diploma_kota" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jurusan Diploma" id="diploma_jurusan" name="diploma_jurusan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Tahun lulus Diploma" id="diploma_lulus" name="diploma_lulus" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label">Universitas (S1/S2)</td>
+                  <td><textarea aria-label="Nama universitas" id="universitas_instansi" name="universitas_instansi" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Kota universitas" id="universitas_kota" name="universitas_kota" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Jurusan universitas" id="universitas_jurusan" name="universitas_jurusan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Tahun lulus universitas" id="universitas_lulus" name="universitas_lulus" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- D. KEMAMPUAN BERBAHASA -->
+        <section aria-labelledby="heading-d" class="section">
+          <div class="section-title" id="heading-d"><span class="letter">D</span> KEMAMPUAN BERBAHASA (SELAIN BAHASA INDONESIA)</div>
+          <div class="table-scroll-wrap">
+            <table class="aligned-grid">
+              <colgroup>
+                <col style="width: 28%;" />
+                <col style="width: 24%;" />
+                <col style="width: 24%;" />
+                <col style="width: 24%;" />
+              </colgroup>
+              <thead>
+                <tr><th>Jenis Bahasa</th><th>Berbicara</th><th>Membaca</th><th>Menulis</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><textarea aria-label="Bahasa 1" id="bahasa1" name="bahasa1" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Berbicara bahasa 1" id="bahasa1_bicara" name="bahasa1_bicara" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                  <td><textarea aria-label="Membaca bahasa 1" id="bahasa1_baca" name="bahasa1_baca" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                  <td><textarea aria-label="Menulis bahasa 1" id="bahasa1_tulis" name="bahasa1_tulis" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                </tr>
+                <tr>
+                  <td><textarea aria-label="Bahasa 2" id="bahasa2" name="bahasa2" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Berbicara bahasa 2" id="bahasa2_bicara" name="bahasa2_bicara" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                  <td><textarea aria-label="Membaca bahasa 2" id="bahasa2_baca" name="bahasa2_baca" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                  <td><textarea aria-label="Menulis bahasa 2" id="bahasa2_tulis" name="bahasa2_tulis" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                </tr>
+                <tr>
+                  <td><textarea aria-label="Bahasa 3" id="bahasa3" name="bahasa3" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Berbicara bahasa 3" id="bahasa3_bicara" name="bahasa3_bicara" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                  <td><textarea aria-label="Membaca bahasa 3" id="bahasa3_baca" name="bahasa3_baca" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                  <td><textarea aria-label="Menulis bahasa 3" id="bahasa3_tulis" name="bahasa3_tulis" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                </tr>
+                <tr>
+                  <td><textarea aria-label="Bahasa 4" id="bahasa4" name="bahasa4" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Berbicara bahasa 4" id="bahasa4_bicara" name="bahasa4_bicara" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                  <td><textarea aria-label="Membaca bahasa 4" id="bahasa4_baca" name="bahasa4_baca" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                  <td><textarea aria-label="Menulis bahasa 4" id="bahasa4_tulis" name="bahasa4_tulis" rows="1" class="cell-wrap" placeholder="Dasar / Menengah / Mahir"></textarea></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- E. HOBBY -->
+        <section aria-labelledby="heading-e" class="section">
+          <div class="section-title" id="heading-e"><span class="letter">E</span> HOBBY / KEGEMARAN</div>
+          <textarea aria-label="Hobi" class="hobby-box" id="hobby" name="hobby"></textarea>
+        </section>
+
+        <footer class="page-footer">
+          <span>PT. MITRA BINAMANDIRI MAKMUR · FORM RECRUITMENT</span>
+          <span class="tabular-nums">HALAMAN 1 / 2</span>
+        </footer>
+      </section>
+
+      <!-- HALAMAN 2 -->
+      <section aria-label="Halaman 2 dari 2" class="sheet page2">
+        <header class="continuation-header">
+          <div class="continuation-brand">
+            <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAeAAAABaCAMAAABXLHUAAAADAFBMVEUPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjYPHjaK1FAwAAAA/3RSTlMABAosVVZjdHpvYFhMGwgBCU1XYWlaVEAQBQYMOFBOSh8HAw0tXmJkZWZnaGtsbW5qEg4RPV1cWysLKHl4WT8PIoSt3+Po7vDs5tOafyHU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" alt="Logo Mitra Binamandiri Makmur" class="continuation-logo" />
+            <div class="continuation-title">PT. MITRA BINAMANDIRI MAKMUR · FORM RECRUITMENT</div>
+          </div>
+          <div class="continuation-sub">FORMULIR LAMARAN KERJA (LANJUTAN HALAMAN 2)</div>
+        </header>
+
+        <!-- F. PENGALAMAN KERJA -->
+        <section aria-labelledby="heading-f" class="section page2-section">
+          <div class="section-title" id="heading-f"><span class="letter">F</span> RIWAYAT PENGALAMAN KERJA</div>
+          <div class="work-grid">
+            <div class="work-card">
+              <div class="work-head">
+                <span>PENGALAMAN KERJA 1</span>
+                <span style="font-weight: 600; color: #64748b;">(Terakhir)</span>
+              </div>
+              <div class="work-fields">
+                <div class="work-field-row work-span-2" style="grid-column: span 2;">
+                  <label for="kerja1_perusahaan">Nama Perusahaan</label>
+                  <textarea id="kerja1_perusahaan" name="kerja1_perusahaan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja1_periode">Periode</label>
+                  <textarea id="kerja1_periode" name="kerja1_periode" rows="1" class="inline-wrap-field tabular-nums" placeholder="2021 - 2024"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja1_durasi">Durasi</label>
+                  <textarea id="kerja1_durasi" name="kerja1_durasi" rows="1" class="inline-wrap-field" placeholder="3 Tahun"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja1_jabatan">Jabatan</label>
+                  <textarea id="kerja1_jabatan" name="kerja1_jabatan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja1_usaha">Jenis Usaha</label>
+                  <textarea id="kerja1_usaha" name="kerja1_usaha" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja1_jumlah">Jumlah Karyawan</label>
+                  <textarea id="kerja1_jumlah" name="kerja1_jumlah" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja1_atasan">Nama Atasan Langsung</label>
+                  <textarea id="kerja1_atasan" name="kerja1_atasan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja1_gaji">Gaji Terakhir (Rp)</label>
+                  <textarea id="kerja1_gaji" name="kerja1_gaji" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+                </div>
+                <div class="work-field-row work-span-3" style="grid-column: span 3;">
+                  <label for="kerja1_alasan">Alasan Berhenti</label>
+                  <textarea id="kerja1_alasan" name="kerja1_alasan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+              </div>
+            </div>
+            <div class="work-card">
+              <div class="work-head">
+                <span>PENGALAMAN KERJA 2</span>
+              </div>
+              <div class="work-fields">
+                <div class="work-field-row work-span-2" style="grid-column: span 2;">
+                  <label for="kerja2_perusahaan">Nama Perusahaan</label>
+                  <textarea id="kerja2_perusahaan" name="kerja2_perusahaan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja2_periode">Periode</label>
+                  <textarea id="kerja2_periode" name="kerja2_periode" rows="1" class="inline-wrap-field tabular-nums" placeholder="2021 - 2024"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja2_durasi">Durasi</label>
+                  <textarea id="kerja2_durasi" name="kerja2_durasi" rows="1" class="inline-wrap-field" placeholder="3 Tahun"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja2_jabatan">Jabatan</label>
+                  <textarea id="kerja2_jabatan" name="kerja2_jabatan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja2_usaha">Jenis Usaha</label>
+                  <textarea id="kerja2_usaha" name="kerja2_usaha" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja2_jumlah">Jumlah Karyawan</label>
+                  <textarea id="kerja2_jumlah" name="kerja2_jumlah" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja2_atasan">Nama Atasan Langsung</label>
+                  <textarea id="kerja2_atasan" name="kerja2_atasan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja2_gaji">Gaji Terakhir (Rp)</label>
+                  <textarea id="kerja2_gaji" name="kerja2_gaji" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+                </div>
+                <div class="work-field-row work-span-3" style="grid-column: span 3;">
+                  <label for="kerja2_alasan">Alasan Berhenti</label>
+                  <textarea id="kerja2_alasan" name="kerja2_alasan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+              </div>
+            </div>
+            <div class="work-card">
+              <div class="work-head">
+                <span>PENGALAMAN KERJA 3</span>
+              </div>
+              <div class="work-fields">
+                <div class="work-field-row work-span-2" style="grid-column: span 2;">
+                  <label for="kerja3_perusahaan">Nama Perusahaan</label>
+                  <textarea id="kerja3_perusahaan" name="kerja3_perusahaan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja3_periode">Periode</label>
+                  <textarea id="kerja3_periode" name="kerja3_periode" rows="1" class="inline-wrap-field tabular-nums" placeholder="2021 - 2024"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja3_durasi">Durasi</label>
+                  <textarea id="kerja3_durasi" name="kerja3_durasi" rows="1" class="inline-wrap-field" placeholder="3 Tahun"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja3_jabatan">Jabatan</label>
+                  <textarea id="kerja3_jabatan" name="kerja3_jabatan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja3_usaha">Jenis Usaha</label>
+                  <textarea id="kerja3_usaha" name="kerja3_usaha" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja3_jumlah">Jumlah Karyawan</label>
+                  <textarea id="kerja3_jumlah" name="kerja3_jumlah" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja3_atasan">Nama Atasan Langsung</label>
+                  <textarea id="kerja3_atasan" name="kerja3_atasan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+                <div class="work-field-row">
+                  <label for="kerja3_gaji">Gaji Terakhir (Rp)</label>
+                  <textarea id="kerja3_gaji" name="kerja3_gaji" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+                </div>
+                <div class="work-field-row work-span-3" style="grid-column: span 3;">
+                  <label for="kerja3_alasan">Alasan Berhenti</label>
+                  <textarea id="kerja3_alasan" name="kerja3_alasan" rows="1" class="inline-wrap-field"></textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- G. EKSPEKTASI -->
+        <section aria-labelledby="heading-g" class="section page2-section">
+          <div class="section-title" id="heading-g"><span class="letter">G</span> EKSPEKTASI</div>
+          <div class="expectation-fields">
+            <div class="field">
+              <label for="mulai_kerja">Tanggal mulai bisa bekerja</label>
+              <input id="mulai_kerja" name="mulai_kerja" type="date" class="tabular-nums" value="" />
+            </div>
+            <div class="field">
+              <label for="gaji_harapan">Gaji yang diharapkan (Rp)</label>
+              <textarea id="gaji_harapan" name="gaji_harapan" rows="1" class="inline-wrap-field tabular-nums"></textarea>
+            </div>
+            <div class="field wide">
+              <label for="fasilitas_harapan">Fasilitas lain yang diharapkan</label>
+              <textarea id="fasilitas_harapan" name="fasilitas_harapan" rows="1" class="inline-wrap-field"></textarea>
+            </div>
+          </div>
+        </section>
+
+        <!-- H. REFERENSI -->
+        <section aria-labelledby="heading-h" class="section page2-section">
+          <div class="section-title" id="heading-h"><span class="letter">H</span> REFERENSI (Hubungan profesional atau akademis)</div>
+          <div class="table-scroll-wrap">
+            <table class="aligned-grid">
+              <colgroup>
+                <col style="width: 6%;" />
+                <col style="width: 22%;" />
+                <col style="width: 26%;" />
+                <col style="width: 16%;" />
+                <col style="width: 16%;" />
+                <col style="width: 14%;" />
+              </colgroup>
+              <thead>
+                <tr><th>No.</th><th>Nama</th><th>Alamat</th><th>Telepon</th><th>Pekerjaan</th><th>Hubungan</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="table-label" style="text-align: center;">1</td>
+                  <td><textarea aria-label="Nama referensi 1" id="referensi1_nama" name="referensi1_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Alamat referensi 1" id="referensi1_alamat" name="referensi1_alamat" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Telepon referensi 1" id="referensi1_telepon" name="referensi1_telepon" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan referensi 1" id="referensi1_pekerjaan" name="referensi1_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Hubungan referensi 1" id="referensi1_hubungan" name="referensi1_hubungan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+                <tr>
+                  <td class="table-label" style="text-align: center;">2</td>
+                  <td><textarea aria-label="Nama referensi 2" id="referensi2_nama" name="referensi2_nama" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Alamat referensi 2" id="referensi2_alamat" name="referensi2_alamat" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Telepon referensi 2" id="referensi2_telepon" name="referensi2_telepon" rows="1" class="cell-wrap tabular-nums"></textarea></td>
+                  <td><textarea aria-label="Pekerjaan referensi 2" id="referensi2_pekerjaan" name="referensi2_pekerjaan" rows="1" class="cell-wrap"></textarea></td>
+                  <td><textarea aria-label="Hubungan referensi 2" id="referensi2_hubungan" name="referensi2_hubungan" rows="1" class="cell-wrap"></textarea></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- I. PERTANYAAN TERBUKA -->
+        <section aria-labelledby="heading-i" class="section page2-section">
+          <div class="section-title" id="heading-i"><span class="letter">I</span> PERTANYAAN TERBUKA</div>
+          <div class="answer-block">
+            <div class="subhead">1. Apa yang Anda ketahui tentang perusahaan kami?</div>
+            <textarea aria-label="Jawaban pertanyaan 1" class="answer" id="jawaban1" name="jawaban1"></textarea>
+          </div>
+          <div class="answer-block">
+            <div class="subhead">2. Ceritakan tentang pribadi Anda.</div>
+            <textarea aria-label="Jawaban pertanyaan 2" class="answer" id="jawaban2" name="jawaban2"></textarea>
+          </div>
+          <div class="answer-block">
+            <div class="subhead">3. Apa yang akan Anda lakukan untuk perusahaan kami jika diterima?</div>
+            <textarea aria-label="Jawaban pertanyaan 3" class="answer" id="jawaban3" name="jawaban3"></textarea>
+          </div>
+        </section>
+
+        <!-- J. PERNYATAAN & PERSETUJUAN -->
+        <section aria-labelledby="heading-j" class="section page2-section">
+          <div class="section-title" id="heading-j"><span class="letter">J</span> PERNYATAAN &amp; PERSETUJUAN</div>
+          <div class="declaration">
+            Dengan ini saya menyatakan semua pernyataan di atas adalah benar adanya. Jika di kemudian hari ternyata terbukti saya membuat pernyataan palsu, maka saya bersedia dikenakan sanksi baik berupa Pemutusan Hubungan Kerja (PHK) maupun tuntutan hukum yang berlaku.
+          </div>
+          <label class="consent-row">
+            <input id="setuju" name="setuju" type="checkbox" value="true" />
+            Saya menyetujui pernyataan dan kebenaran data di atas.
+          </label>
+
+          <div class="approval-panel">
+            <div class="approval-left">
+              <div>
+                <label for="nama_terang" class="approval-label">Nama Terang &amp; Tanda Tangan Pelamar</label>
+                <div class="sig-preview-wrap">
+                  <div class="sig-preview-text" id="sigPreviewText" aria-hidden="true">Nama Lengkap Pelamar</div>
+                  <svg viewBox="0 0 240 10" class="sig-underline" fill="none" aria-hidden="true">
+                    <path d="M2 7C65 2.5 148 2.5 238 5.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                  </svg>
+                </div>
+                <textarea id="nama_terang" name="nama_terang" data-application-fill="applicant.full_name" rows="1" class="inline-wrap-field approval-name-input" placeholder="Ketik nama terang pelamar"></textarea>
+              </div>
+
+              <div class="approval-meta-row">
+                <label class="approval-date-label">
+                  <span>Tanggal:</span>
+                  <input aria-label="Tanggal persetujuan pelamar" id="tanggal_persetujuan" name="tanggal_persetujuan" type="date" class="font-mono-code approval-date-input" value="" />
+                </label>
+                <span id="approvalStatus" class="status-pending">
+                  Menunggu Persetujuan
+                </span>
+              </div>
+            </div>
+
+            <div class="esig-badge">
+              <div class="esig-icon-box" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z" />
+                  <path d="m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18" />
+                  <path d="m2.3 2.3 7.286 7.286" />
+                  <circle cx="11" cy="11" r="2" />
+                </svg>
+              </div>
+              <div>
+                <div class="esig-title">Tanda Tangan Elektronik</div>
+                <div class="esig-sub font-mono-code">
+                  <span id="esigInitials">MB</span>
+                  <span aria-hidden="true" style="color: #94a3b8;">·</span>
+                  <span id="esigCode" style="color: #cbd5e1;">MBM-000000-38BC</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <footer class="page-footer">
+          <span>PT. MITRA BINAMANDIRI MAKMUR · FORM RECRUITMENT</span>
+          <span class="tabular-nums">HALAMAN 2 / 2</span>
+        </footer>
+      </section>
+    </form>
+  </main>
+
+  <script>
+    (function () {
+      var SAMPLE_DATA = {"posisi":"Staff QA / QC Inspector","nama":"Budi Santoso, S.T.","nik":"3514121508960002","alamat_asal":"Jl. Ahmad Yani No. 42, RT 03 / RW 05, Kel. Randupitu, Kec. Gempol, Pasuruan","domisili":"Jl. Raya Pandaan - Bangil No. 18, Pandaan, Pasuruan","tempat_lahir":"Pasuruan","tanggal_lahir":"1996-08-15","umur":"29","gender":"L","tinggi":"172","berat":"66","gol_darah":"O","agama":"Islam","warga_negara":"Indonesia","telepon":"0812-3456-7890","email":"budi.santoso96@gmail.com","ayah_nama":"H. Bambang Soeprapto","ayah_umur":"58","ayah_pendidikan":"S1 Teknik Mesin","ayah_pekerjaan":"Pensiunan BUMN","ibu_nama":"Hj. Siti Aminah","ibu_umur":"54","ibu_pendidikan":"D3 Akuntansi","ibu_pekerjaan":"Ibu Rumah Tangga","saudara1_nama":"Dian Permata Sari","saudara1_lp":"P","saudara1_umur":"32","saudara1_pendidikan":"S1 Farmasi","saudara1_pekerjaan":"Apoteker","saudara2_nama":"Budi Santoso (Pelamar)","saudara2_lp":"L","saudara2_umur":"29","saudara2_pendidikan":"S1 Teknik Kimia","saudara2_pekerjaan":"Staff Quality Control","saudara3_nama":"Reza Aditya","saudara3_lp":"L","saudara3_umur":"22","saudara3_pendidikan":"D4 Mekatronika","saudara3_pekerjaan":"Mahasiswa Tingkat Akhir","saudara4_nama":"-","saudara4_lp":"-","saudara4_umur":"-","saudara4_pendidikan":"-","saudara4_pekerjaan":"-","status_kawin":"Belum kawin","pasangan_nama":"-","pasangan_lp":"-","pasangan_umur":"-","pasangan_pendidikan":"-","pasangan_pekerjaan":"-","anak1_nama":"-","anak1_lp":"-","anak1_umur":"-","anak1_pendidikan":"-","anak1_pekerjaan":"-","anak2_nama":"-","anak2_lp":"-","anak2_umur":"-","anak2_pendidikan":"-","anak2_pekerjaan":"-","anak3_nama":"-","anak3_lp":"-","anak3_umur":"-","anak3_pendidikan":"-","anak3_pekerjaan":"-","sd_instansi":"SD Negeri Randupitu 1","sd_kota":"Pasuruan","sd_lulus":"2008","smp_instansi":"SMP Negeri 1 Pandaan","smp_kota":"Pasuruan","smp_lulus":"2011","sma_instansi":"SMA Negeri 1 Pandaan","sma_kota":"Pasuruan","sma_jurusan":"IPA","sma_lulus":"2014","diploma_instansi":"-","diploma_kota":"-","diploma_jurusan":"-","diploma_lulus":"-","universitas_instansi":"Institut Teknologi Sepuluh Nopember (ITS)","universitas_kota":"Surabaya","universitas_jurusan":"Teknik Kimia / Material Industri","universitas_lulus":"2018","bahasa1":"Inggris","bahasa1_bicara":"Mahir (Fluent)","bahasa1_baca":"Mahir (Advance)","bahasa1_tulis":"Mahir (Advance)","bahasa2":"Mandarin","bahasa2_bicara":"Dasar (HSK 2)","bahasa2_baca":"Dasar (HSK 2)","bahasa2_tulis":"Dasar","bahasa3":"Jepang","bahasa3_bicara":"Dasar","bahasa3_baca":"Dasar","bahasa3_tulis":"Dasar","bahasa4":"-","bahasa4_bicara":"-","bahasa4_baca":"-","bahasa4_tulis":"-","hobby":"Membaca jurnal teknologi industri, bulu tangkis, fotografi lanskap, dan pemodelan data statistik (Six Sigma & Kaizen).","kerja1_perusahaan":"PT. Tirta Investama (Danone Aqua)","kerja1_periode":"2021 - 2024","kerja1_durasi":"3 Tahun","kerja1_jabatan":"QC Line Inspector Specialist","kerja1_usaha":"FMCG / Minuman Kemasan","kerja1_jumlah":"850","kerja1_atasan":"Ir. Hendra Gunawan","kerja1_gaji":"6.500.000","kerja1_alasan":"Mencari jenjang karir lebih luas & pengembangan kompetensi sistem mutu terpadu.","kerja2_perusahaan":"PT. Santos Jaya Abadi (Kapal Api Group)","kerja2_periode":"2019 - 2021","kerja2_durasi":"2 Tahun","kerja2_jabatan":"Junior QA Analyst","kerja2_usaha":"Food & Beverage Manufacture","kerja2_jumlah":"1.200","kerja2_atasan":"Yohanes Surya, S.Si.","kerja2_gaji":"5.200.000","kerja2_alasan":"Kontrak kerja berkala selesai dengan performa sangat memuaskan.","kerja3_perusahaan":"PT. Petrokimia Gresik (Internship / Project)","kerja3_periode":"2018 (6 Bulan)","kerja3_durasi":"6 Bulan","kerja3_jabatan":"Quality Assurance Intern","kerja3_usaha":"Industri Pupuk & Kimia","kerja3_jumlah":"2.500","kerja3_atasan":"Bambang Sutejo, S.T.","kerja3_gaji":"2.000.000","kerja3_alasan":"Program magang skripsi telah tuntas diselesaikan.","mulai_kerja":"2026-12-01","gaji_harapan":"7.500.000","fasilitas_harapan":"BPJS Ketenagakerjaan & Kesehatan, Tunjangan Transport/Makan, Pelatihan Sertifikasi ISO 9001/22000.","referensi1_nama":"Ir. Hendra Gunawan","referensi1_alamat":"Jl. Rungkut Asri Timur No. 12, Surabaya","referensi1_telepon":"0811-3322-114","referensi1_pekerjaan":"Quality Assurance Manager (Ex-Atasan)","referensi1_hubungan":"Atasan Langsung di PT. Tirta Investama","referensi2_nama":"Dr. Eng. Ir. Supriyanto, M.T.","referensi2_alamat":"Kampus ITS Sukolilo, Surabaya","referensi2_telepon":"0812-9988-7766","referensi2_pekerjaan":"Dosen Pembimbing Akademik / Peneliti","referensi2_hubungan":"Dosen Pembimbing Skripsi S1 Teknik Kimia","jawaban1":"PT. Mitra Binamandiri Makmur merupakan perusahaan manufaktur terkemuka yang berbasis di Pasuruan dengan reputasi prima, mengedepankan kualitas proses, keamanan kerja berstandar tinggi, dan ekspansi pasar nasional maupun ekspor yang solid.","jawaban2":"Saya seorang profesional berlatar belakang Teknik Kimia dengan pengalaman 5+ tahun dalam quality control & continuous improvement. Saya terbiasa berpikir analitis, teliti dalam pengawasan spesifikasi mutu, disiplin tinggi, serta cepat beradaptasi dalam dinamika pabrik.","jawaban3":"Saya siap berkontribusi menekan defect rate lini produksi melalui implementasi SPC (Statistical Process Control), memastikan kepatuhan standar SOP/HACCP, serta membangun koordinasi proaktif antar divisi agar target efisiensi dan kualitas prima tercapai optimal.","setuju":true,"nama_terang":"Budi Santoso, S.T.","tanggal_persetujuan":"2026-11-11"};
+      var form = document.getElementById('applicationForm');
+
+      function syncTextareaHeight(el) {
+        if (!el) return;
+        el.style.height = 'auto';
+        el.style.height = el.scrollHeight + 'px';
+      }
+
+      function syncAllTextareas() {
+        var nodes = document.querySelectorAll('textarea.cell-wrap, textarea.inline-wrap-field, textarea.hobby-box, textarea.answer');
+        for (var i = 0; i < nodes.length; i++) {
+          syncTextareaHeight(nodes[i]);
+        }
+      }
+
+      function computePrintMetrics() {
+        document.body.classList.add('print-measuring');
+        try {
+          var textareas = form.querySelectorAll('textarea');
+          for (var i = 0; i < textareas.length; i++) {
+            var ta = textareas[i];
+            ta.style.removeProperty('--print-h');
+            ta.style.minHeight = '0px';
+            ta.style.height = '1px';
+          }
+          void document.body.offsetHeight;
+
+          var wraps = form.querySelectorAll('textarea.cell-wrap, textarea.inline-wrap-field');
+          for (var w = 0; w < wraps.length; w++) {
+            var wrapEl = wraps[w];
+            wrapEl.style.setProperty('--print-h', Math.max(14, wrapEl.scrollHeight + 2) + 'px');
+          }
+
+          var hobbies = form.querySelectorAll('textarea.hobby-box');
+          for (var h = 0; h < hobbies.length; h++) {
+            var hb = hobbies[h];
+            hb.style.setProperty('--print-h', Math.max(42, hb.scrollHeight + 3) + 'px');
+          }
+
+          var answers = form.querySelectorAll('textarea.answer');
+          for (var a = 0; a < answers.length; a++) {
+            var ans = answers[a];
+            ans.style.setProperty('--print-h', Math.max(53, ans.scrollHeight + 3) + 'px');
+          }
+        } finally {
+          var resetAreas = form.querySelectorAll('textarea');
+          for (var r = 0; r < resetAreas.length; r++) {
+            resetAreas[r].style.minHeight = '';
+            resetAreas[r].style.height = '';
+          }
+          document.body.classList.remove('print-measuring');
+        }
+        syncAllTextareas();
+      }
+
+      function markEmptyDatesForPrint() {
+        var dates = form.querySelectorAll('input[type="date"]');
+        for (var i = 0; i < dates.length; i++) {
+          if (!dates[i].value) dates[i].setAttribute('data-print-empty', 'true');
+          else dates[i].removeAttribute('data-print-empty');
+        }
+      }
+
+      function getInitials(fullName) {
+        var cleaned = String(fullName || '').replace(/,.*$/, '').trim();
+        if (!cleaned) return 'MB';
+        var parts = cleaned.split(/\s+/).filter(Boolean);
+        if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+        return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+      }
+
+      function computeReferenceCode(name, nik, date) {
+        var seed = String(name || '').trim() + '|' + String(nik || '').trim() + '|' + String(date || '').trim() + '|MBM';
+        var hash = 2166136261;
+        for (var i = 0; i < seed.length; i++) {
+          hash ^= seed.charCodeAt(i);
+          hash = Math.imul(hash, 16777619);
+        }
+        var hex = (hash >>> 0).toString(16).toUpperCase().padStart(8, '0');
+        var nikSeg = String(nik || '').replace(/\D/g, '').slice(0, 6) || '000000';
+        return 'MBM-' + nikSeg + '-' + hex.slice(0, 4);
+      }
+
+      function syncSignatureBadge() {
+        var namaEl = document.getElementById('nama_terang');
+        var nikEl = document.getElementById('nik');
+        var tglEl = document.getElementById('tanggal_persetujuan');
+        var setujuEl = document.getElementById('setuju');
+        var sigPreview = document.getElementById('sigPreviewText');
+        var esigInitials = document.getElementById('esigInitials');
+        var esigCode = document.getElementById('esigCode');
+        var statusEl = document.getElementById('approvalStatus');
+
+        var namaVal = namaEl ? namaEl.value : '';
+        var nikVal = nikEl ? nikEl.value : '';
+        var tglVal = tglEl ? tglEl.value : '';
+        var isApproved = !!(setujuEl && setujuEl.checked);
+
+        if (sigPreview) sigPreview.textContent = namaVal.trim() || 'Nama Lengkap Pelamar';
+        if (esigInitials) esigInitials.textContent = getInitials(namaVal);
+        if (esigCode) esigCode.textContent = computeReferenceCode(namaVal, nikVal, tglVal);
+        if (statusEl) {
+          statusEl.className = isApproved ? 'status-approved' : 'status-pending';
+          statusEl.textContent = isApproved ? 'Disetujui Pelamar' : 'Menunggu Persetujuan';
+        }
+      }
+
+      function applyDataObject(obj) {
+        var keys = Object.keys(obj);
+        for (var i = 0; i < keys.length; i++) {
+          var key = keys[i];
+          var val = obj[key];
+          if (key === 'gender' || key === 'status_kawin') {
+            var radios = form.querySelectorAll('input[name="' + key + '"]');
+            for (var r = 0; r < radios.length; r++) {
+              radios[r].checked = radios[r].value === val;
+            }
+          } else if (key === 'setuju') {
+            var cb = document.getElementById('setuju');
+            if (cb) cb.checked = Boolean(val);
+          } else {
+            var field = document.getElementById(key);
+            if (field) field.value = val == null ? '' : String(val);
+          }
+        }
+        syncAllTextareas();
+        syncSignatureBadge();
+        markEmptyDatesForPrint();
+      }
+
+      function clearAllFields() {
+        var inputs = form.querySelectorAll('input, textarea');
+        for (var i = 0; i < inputs.length; i++) {
+          var el = inputs[i];
+          if (el.type === 'radio' || el.type === 'checkbox') {
+            el.checked = false;
+          } else {
+            el.value = '';
+          }
+        }
+        syncAllTextareas();
+        syncSignatureBadge();
+        markEmptyDatesForPrint();
+      }
+
+      window.fitRecruitmentFormFields = function () {
+        computePrintMetrics();
+        syncSignatureBadge();
+        markEmptyDatesForPrint();
+      };
+
+      form.addEventListener('input', function (e) {
+        var target = e.target;
+        if (target && target.matches && target.matches('textarea.cell-wrap, textarea.inline-wrap-field, textarea.hobby-box, textarea.answer')) {
+          syncTextareaHeight(target);
+        }
+        if (target && target.id === 'nama') {
+          var nt = document.getElementById('nama_terang');
+          if (nt && (!nt.dataset.edited || nt.value === '')) {
+            nt.value = target.value;
+          }
+        }
+        if (target && target.id === 'nama_terang') {
+          target.dataset.edited = '1';
+        }
+        syncSignatureBadge();
+        markEmptyDatesForPrint();
+      });
+
+      form.addEventListener('change', function () {
+        syncSignatureBadge();
+        markEmptyDatesForPrint();
+      });
+
+      var btnSample = document.getElementById('btnLoadSample');
+      var btnReset = document.getElementById('btnResetEmpty');
+      var btnPrint = document.getElementById('btnPrint');
+
+      if (btnSample) btnSample.addEventListener('click', function () { applyDataObject(SAMPLE_DATA); });
+      if (btnReset) btnReset.addEventListener('click', clearAllFields);
+      if (btnPrint) btnPrint.addEventListener('click', function () { window.fitRecruitmentFormFields(); window.print(); });
+
+      window.addEventListener('resize', syncAllTextareas);
+      window.addEventListener('beforeprint', window.fitRecruitmentFormFields);
+      window.addEventListener('afterprint', syncAllTextareas);
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(window.fitRecruitmentFormFields);
+      }
+
+      window.fitRecruitmentFormFields();
+    })();
+  </script>
+</body>
+</html>

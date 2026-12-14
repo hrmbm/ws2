@@ -1,0 +1,1431 @@
+// Core Shared Operational State Adapter, Domain Bundle Loader, RPC Hydration, and Helper Utilities
+import {
+  DEFAULT_OPS_SETTINGS,
+  DEFAULT_CANONICAL_SLOCS,
+  DEFAULT_WEEKDAY_OVERTIME_TARIFF,
+  DEFAULT_HOLIDAY_OVERTIME_TARIFF,
+  STAFF_ATTENDANCE_CODE_ORDER,
+  DEFAULT_STAFF_CODEBOOK,
+  normalizeOpsSettings
+} from '../ops-settings-logic.js?v=20261124-hrga-workspace-22';
+import {
+  compactNik,
+  normKey,
+  consolidateCrossSourceEvents,
+  getStaffPayrollPeriodWindow,
+  getStaffPayrollPeriodKeyForDate,
+  isEmployeeExcludedFromAttendance,
+  isEmployeeExcludedFromMeal,
+  normalizeLeaveDbStatus,
+  normalizeUuidOrNull,
+  reconcileAnnualLeaveRecords
+} from '../attendance-logic.js?v=20261124-hrga-workspace-22';
+import {
+  normalizeCompanyEntity,
+  getLocalTodayIso,
+  isEmployeeActive
+} from '../workspace-logic.js?v=20261124-hrga-workspace-22';
+import {
+  savePortalSettingsBatch
+} from '../common.js?v=20261124-hrga-workspace-22';
+import {
+  cacheGet,
+  cacheSet,
+  cacheDelete
+} from '../cache.js?v=20261124-hrga-workspace-22';
+import {
+  HRMS_CONNECTOR_SETTINGS_KEY,
+  DEMO_HRMS_CONNECTOR_KEY,
+  normalizeHrmsConnectorConfig
+} from '../hrms-sync-logic.js?v=20261124-hrga-workspace-22';
+
+// Heavy domain chunks (~251 KB combined) lazy-loaded only when their views or actions are opened
+let _seedModP = null;
+let _drvLogicModP = null;
+let _drvRepModP = null;
+let _stkLogicModP = null;
+let _cachedSeedEmployees = [];
+
+export const loadOpsSeedModule = () => (_seedModP ??= import('../ops-seed-data.js?v=20261124-hrga-workspace-22'));
+export const loadDriverLogicModule = () => (_drvLogicModP ??= import('../driver-logic.js?v=20261124-hrga-workspace-22'));
+export const loadDriverReportsModule = () => (_drvRepModP ??= import('../driver-reports.js?v=20261124-hrga-workspace-22'));
+export const loadStationeryLogicModule = () => (_stkLogicModP ??= import('../stationery-logic.js?v=20261124-hrga-workspace-22'));
+
+export function getCachedSeedEmployees() {
+  return _cachedSeedEmployees;
+}
+
+export function setCachedSeedEmployees(rows = []) {
+  if (Array.isArray(rows)) _cachedSeedEmployees = rows;
+}
+
+export function isEligibleDriverCheck(emp = {}, settings = DEFAULT_OPS_SETTINGS) {
+  const cfg = normalizeOpsSettings(settings).driver;
+  const pos = normKey(emp?.position || '');
+  const kw = normKey(cfg.requiredPositionKeyword || 'SOPIR');
+  if (!pos.includes(kw) && !pos.includes('DRIVER')) return false;
+  const name = normKey(emp?.full_name || emp?.driver_name || '');
+  const excluded = (cfg.excludedDriverNames || ['SIKUS']).map(x => normKey(x)).filter(Boolean);
+  return !excluded.some(ex => name === ex || name.split(/\s+/).includes(ex));
+}
+
+export function buildFallbackStationeryDepts(rawDepts = [], canonicalSlocs = DEFAULT_CANONICAL_SLOCS) {
+  const norm = v => String(v || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  const byName = new Map();
+  if (Array.isArray(rawDepts)) {
+    rawDepts.forEach((d, idx) => {
+      const name = norm(typeof d === 'string' ? d : d?.name);
+      if (!name) return;
+      const code = /^\d{3}$/.test(String(d?.dept_code || '').trim())
+        ? String(d.dept_code).trim()
+        : String(101 + idx).padStart(3, '0');
+      byName.set(name, { id: d?.id || `dept-${code}`, dept_code: code, name });
+    });
+  }
+  const sourceNames = Array.isArray(canonicalSlocs) && canonicalSlocs.length
+    ? canonicalSlocs.map(norm).filter(Boolean)
+    : [...DEFAULT_CANONICAL_SLOCS];
+  let maxCode = 100;
+  for (const d of byName.values()) {
+    const num = Number(String(d.dept_code || '').replace(/\D/g, ''));
+    if (num > maxCode) maxCode = num;
+  }
+  for (const name of sourceNames) {
+    if (!byName.has(name)) {
+      maxCode = Math.min(999, maxCode + 1);
+      const nextCode = String(maxCode).padStart(3, '0');
+      byName.set(name, { id: `dept-${nextCode}`, dept_code: nextCode, name });
+    }
+  }
+  return [...byName.values()];
+}
+
+export const DEMO_OPS_STORAGE_KEY = 'hrga_demo_ops_v3';
+export const OPS_SETTINGS_KEY = 'hrga_ops_settings_v1';
+export const DRIVER_ADJUSTMENTS_KEY = 'hrga_driver_adjustments_v1';
+export const STATIONERY_PLAN_MANUAL_KEY = 'hrga_atk_purchase_plan_manual_v1';
+export const STATIONERY_PR_DRAFTS_KEY = 'hrga_atk_pr_drafts_v1';
+export const STATIONERY_STOCK_DRAFTS_KEY = 'hrga_atk_stock_drafts_v1';
+export const STATIONERY_DEPTS_KEY = 'hrga_atk_departments_v1';
+export const STATIONERY_MATERIAL_META_KEY = 'hrga_atk_material_meta_v1';
+export const ATK_STOCK_CLEANUP_KEY = 'hrga_atk_stock_reset_v22';
+export const OPS_STATE_IDB_KEY = 'ops_state_snapshot';
+export const OPS_STATE_TTL_MS = 120000;
+export const OPS_STATE_IDB_MAX_AGE_MS = 15 * 60 * 1000;
+
+export function readStoredDemoHrmsConfig() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DEMO_HRMS_CONNECTOR_KEY) || 'null');
+    return normalizeHrmsConnectorConfig(raw || {});
+  } catch {
+    return normalizeHrmsConnectorConfig({});
+  }
+}
+
+export function writeStoredDemoHrmsConfig(cfg = {}) {
+  const norm = normalizeHrmsConnectorConfig(cfg);
+  try {
+    localStorage.setItem(DEMO_HRMS_CONNECTOR_KEY, JSON.stringify(norm));
+    if (norm.webAppUrl) localStorage.setItem('hrga_hrms_webapp_url_v1', norm.webAppUrl);
+  } catch {}
+  return norm;
+}
+
+export const OPS_ALL_DOMAINS = ['settings', 'attendance', 'driver', 'vehicle', 'stationery'];
+
+export function normalizeOpsDomainKey(domain = 'all') {
+  const key = String(domain || 'all').trim().toLowerCase();
+  if (['attendance', 'attendance_upload', 'driver', 'driver_schedule', 'vehicle', 'stationery', 'settings'].includes(key)) {
+    return key;
+  }
+  return 'all';
+}
+
+export function expandOpsDomainTargets(domain = 'all') {
+  const key = normalizeOpsDomainKey(domain);
+  if (key === 'all') return [...OPS_ALL_DOMAINS, 'attendance_upload', 'driver_schedule'];
+  if (key === 'settings') return ['settings'];
+  if (key === 'attendance') return ['settings', 'attendance', 'attendance_upload'];
+  if (key === 'driver') return ['settings', 'driver', 'driver_schedule'];
+  return ['settings', key];
+}
+
+export function isMissingOpsRpcError(error) {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '').toLowerCase();
+  return code === '42883' || code === 'PGRST202' || code === '404' || msg.includes('could not find the function') || msg.includes('does not exist');
+}
+
+export function resolveOpsCutoffIso(daysBack = 180) {
+  const d = new Date();
+  d.setDate(d.getDate() - Math.max(7, Number(daysBack) || 180));
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+let opsStateCache = null;
+let opsStateCacheAt = 0;
+let opsStateCacheMode = '';
+let opsStateLoadedDomains = new Set();
+let opsStatePromise = null;
+let opsStateRevalidatePromise = null;
+let opsIdbPersistTimer = null;
+let opsDataRevision = 0;
+
+export function getOpsStateCache() {
+  return opsStateCache;
+}
+
+export function getCachedOpsSettings() {
+  return opsStateCache?.settings || DEFAULT_OPS_SETTINGS;
+}
+
+export function hasWarmOpsCache() {
+  return Boolean(opsStateCacheAt);
+}
+
+export function isOpsDomainLoaded(domain) {
+  return opsStateLoadedDomains.has(domain);
+}
+
+export function getOpsDataRevision() {
+  return opsDataRevision;
+}
+
+export function bumpOpsDataRevision() {
+  opsDataRevision++;
+  return opsDataRevision;
+}
+
+export function scheduleOpsStateIdbPersist(state) {
+  if (opsIdbPersistTimer) clearTimeout(opsIdbPersistTimer);
+  opsIdbPersistTimer = setTimeout(() => {
+    opsIdbPersistTimer = null;
+    const run = () => cacheSet(OPS_STATE_IDB_KEY, state).catch(() => {});
+    if (typeof requestIdleCallback === 'function') {
+      requestIdleCallback(run, { timeout: 1200 });
+    } else {
+      run();
+    }
+  }, 350);
+}
+
+const STAFF_RPC_TTL_MS = 180000;
+const STAFF_RPC_SWR_MAX_MS = 600000;
+const staffCompRpcStore = new Map();
+const staffCompInflight = new Map();
+const staffMealRpcStore = new Map();
+const staffMealInflight = new Map();
+
+export function invalidateStaffRpcCaches() {
+  staffCompRpcStore.clear();
+  staffMealRpcStore.clear();
+  bumpOpsDataRevision();
+}
+
+export function invalidateStaffReportAndMealCaches() {
+  for (const k of staffCompRpcStore.keys()) {
+    if (!k.endsWith('|manage')) {
+      staffCompRpcStore.delete(k);
+    }
+  }
+  staffMealRpcStore.clear();
+  bumpOpsDataRevision();
+}
+
+const UTC_DAY_SHORT = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+export function hydrateStaffComputedRpcPayload(data) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.summaries)) return data;
+  const win = data.window && typeof data.window === 'object' ? data.window : {};
+  const holidaySet = new Set(Array.isArray(win.holidayDates) ? win.holidayDates : []);
+  const rawDayMeta = win.dayMeta && typeof win.dayMeta === 'object' ? win.dayMeta : {};
+  const dayMetaByDate = new Map();
+  for (const iso of Array.isArray(win.dates) ? win.dates : []) {
+    const cleanIso = String(iso || '');
+    if (!cleanIso) continue;
+    const metaEntry = rawDayMeta[cleanIso] || {};
+    const dt = new Date(`${cleanIso}T00:00:00Z`);
+    const dow = Number.isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
+    dayMetaByDate.set(cleanIso, {
+      dayNum: metaEntry.dayNum ?? Number(cleanIso.slice(8, 10) || 0),
+      dayShort: metaEntry.dayShort ?? UTC_DAY_SHORT[dow],
+      isSunday: metaEntry.isSunday ?? (dow === 0),
+      isHoliday: Boolean(metaEntry.isHoliday) || holidaySet.has(cleanIso)
+    });
+  }
+
+  for (const s of data.summaries) {
+    if (!s || !Array.isArray(s.days)) continue;
+    for (const d of s.days) {
+      if (!d || typeof d !== 'object') continue;
+      const iso = String(d.work_date || '');
+      let m = dayMetaByDate.get(iso);
+      if (!m && iso) {
+        const dt = new Date(`${iso}T00:00:00Z`);
+        const dow = Number.isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
+        m = {
+          dayNum: Number(iso.slice(8, 10) || 0),
+          dayShort: UTC_DAY_SHORT[dow],
+          isSunday: dow === 0,
+          isHoliday: holidaySet.has(iso)
+        };
+        dayMetaByDate.set(iso, m);
+      }
+      if (!('dayNum' in d)) d.dayNum = m?.dayNum ?? Number(iso.slice(8, 10) || 0);
+      if (!('dayShort' in d)) d.dayShort = m?.dayShort ?? '';
+      if (!('isSunday' in d)) d.isSunday = Boolean(m?.isSunday);
+      if (!('isHoliday' in d)) d.isHoliday = Boolean(m?.isHoliday);
+      if (!('check_in' in d)) d.check_in = '';
+      if (!('check_out' in d)) d.check_out = '';
+      if (!('uploaded_check_in' in d)) d.uploaded_check_in = '';
+      if (!('uploaded_check_out' in d)) d.uploaded_check_out = '';
+      if (!('review_reason' in d)) d.review_reason = '';
+      if (!('ruleFlags' in d)) d.ruleFlags = [];
+      if (!('is_confirmed' in d)) d.is_confirmed = false;
+      if (!('getsMealAllowance' in d)) d.getsMealAllowance = false;
+      if (!('mealOverridden' in d)) d.mealOverridden = false;
+      if (!('mealReason' in d)) d.mealReason = '';
+    }
+  }
+  return data;
+}
+
+export function hydrateStaffMealRpcPayload(data) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.rows)) return data;
+  const dayMetaByDate = new Map();
+  for (const r of data.rows) {
+    if (!r || typeof r !== 'object') continue;
+    if (!('totalCombinedAmount' in r)) {
+      r.totalCombinedAmount = Number(r.totalMealAmount || 0) + Number(r.totalOvertimeMealAmount || 0);
+    }
+    if (!Array.isArray(r.days)) continue;
+    for (const d of r.days) {
+      if (!d || typeof d !== 'object') continue;
+      const iso = String(d.work_date || '');
+      let m = dayMetaByDate.get(iso);
+      if (!m && iso) {
+        const dt = new Date(`${iso}T00:00:00Z`);
+        const dow = Number.isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
+        m = {
+          dayNum: Number(iso.slice(8, 10) || 0),
+          monthNum: Number(iso.slice(5, 7) || 0),
+          dayShort: UTC_DAY_SHORT[dow]
+        };
+        dayMetaByDate.set(iso, m);
+      }
+      if (!('dayNum' in d)) d.dayNum = m?.dayNum ?? Number(iso.slice(8, 10) || 0);
+      if (!('monthNum' in d)) d.monthNum = m?.monthNum ?? Number(iso.slice(5, 7) || 0);
+      if (!('dayShort' in d)) d.dayShort = m?.dayShort ?? '';
+      if (!('isOffDay' in d)) d.isOffDay = false;
+      if (!('attCode' in d)) d.attCode = '-';
+      if (!('mealAmount' in d)) d.mealAmount = 0;
+      if (!('overtimeMealAmount' in d)) d.overtimeMealAmount = 0;
+      if (!('combinedAmount' in d)) {
+        d.combinedAmount = Number(d.mealAmount || 0) + Number(d.overtimeMealAmount || 0);
+      }
+    }
+  }
+  return data;
+}
+
+export function safeRpcCall(sb, fnName, params) {
+  if (!sb || typeof sb.rpc !== 'function') return Promise.resolve(null);
+  try {
+    return Promise.resolve(sb.rpc(fnName, params)).then(res => res, () => null);
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
+export async function callStaffComputedRpc(sb, { startDate, endDate, entity = 'ALL', mode = 'full', force = false } = {}) {
+  if (!sb || typeof sb.rpc !== 'function' || !startDate || !endDate) return null;
+  const normEntity = entity || 'ALL';
+  const normMode = mode || 'full';
+  const key = `${startDate}|${endDate}|${normEntity}|${normMode}`;
+  const now = Date.now();
+  const cached = staffCompRpcStore.get(key);
+
+  const runFetch = async () => {
+    if (staffCompInflight.has(key)) return staffCompInflight.get(key);
+    const task = (async () => {
+      let rpcRes = await safeRpcCall(sb, 'get_staff_attendance_computed_rpc', {
+        p_start_date: startDate,
+        p_end_date: endDate,
+        p_entity: normEntity,
+        p_mode: normMode
+      });
+      if (rpcRes?.error && isMissingOpsRpcError(rpcRes.error)) {
+        rpcRes = await safeRpcCall(sb, 'get_staff_attendance_computed_rpc', {
+          p_start_date: startDate,
+          p_end_date: endDate,
+          p_entity: normEntity
+        });
+      }
+      if (!rpcRes?.error && rpcRes?.data && Array.isArray(rpcRes.data.summaries)) {
+        const hydrated = hydrateStaffComputedRpcPayload(rpcRes.data);
+        staffCompRpcStore.set(key, { data: hydrated, at: Date.now() });
+        return hydrated;
+      }
+      return null;
+    })().finally(() => {
+      staffCompInflight.delete(key);
+    });
+    staffCompInflight.set(key, task);
+    return task;
+  };
+
+  if (!force && cached) {
+    const age = now - cached.at;
+    if (age < STAFF_RPC_TTL_MS) return cached.data;
+    if (age < STAFF_RPC_SWR_MAX_MS) {
+      void runFetch();
+      return cached.data;
+    }
+  }
+  return runFetch();
+}
+
+export async function callStaffMealRpc(sb, { anchorDate, entity = 'ALL', force = false } = {}) {
+  if (!sb || typeof sb.rpc !== 'function' || !anchorDate) return null;
+  const normEntity = entity || 'ALL';
+  const key = `${anchorDate}|${normEntity}`;
+  const now = Date.now();
+  const cached = staffMealRpcStore.get(key);
+
+  const runFetch = async () => {
+    if (staffMealInflight.has(key)) return staffMealInflight.get(key);
+    const task = (async () => {
+      const rpcRes = await safeRpcCall(sb, 'get_staff_meal_report_rpc', {
+        p_anchor_date: anchorDate,
+        p_entity: normEntity
+      });
+      if (!rpcRes?.error && rpcRes?.data && Array.isArray(rpcRes.data.rows)) {
+        const hydrated = hydrateStaffMealRpcPayload(rpcRes.data);
+        staffMealRpcStore.set(key, { data: hydrated, at: Date.now() });
+        return hydrated;
+      }
+      return null;
+    })().finally(() => {
+      staffMealInflight.delete(key);
+    });
+    staffMealInflight.set(key, task);
+    return task;
+  };
+
+  if (!force && cached) {
+    const age = now - cached.at;
+    if (age < STAFF_RPC_TTL_MS) return cached.data;
+    if (age < STAFF_RPC_SWR_MAX_MS) {
+      void runFetch();
+      return cached.data;
+    }
+  }
+  return runFetch();
+}
+
+export function invalidateOpsStateCache() {
+  if (opsIdbPersistTimer) {
+    clearTimeout(opsIdbPersistTimer);
+    opsIdbPersistTimer = null;
+  }
+  opsStateCache = null;
+  opsStateCacheAt = 0;
+  opsStateCacheMode = '';
+  opsStateLoadedDomains = new Set();
+  opsStatePromise = null;
+  opsStateRevalidatePromise = null;
+  invalidateStaffRpcCaches();
+  cacheDelete(OPS_STATE_IDB_KEY).catch(() => {});
+}
+
+export function invalidateOpsDomain(domains = []) {
+  const list = Array.isArray(domains) ? domains : [domains];
+  const expanded = new Set(list.flatMap(d => expandOpsDomainTargets(d)));
+  expanded.forEach(d => {
+    if (d !== 'settings' || list.includes('settings')) {
+      opsStateLoadedDomains.delete(d);
+    }
+  });
+  if (opsStateCache && typeof opsStateCache === 'object') {
+    opsStateCache._loadedDomains = [...opsStateLoadedDomains];
+  }
+  if (expanded.has('attendance') || expanded.has('attendance_upload') || expanded.has('settings')) {
+    invalidateStaffRpcCaches();
+  } else {
+    bumpOpsDataRevision();
+  }
+}
+
+export function syncOpsStateCache(state, ctx) {
+  opsStateCache = state;
+  opsStateCacheAt = Date.now();
+  opsStateCacheMode = ctx?.isDemoMode ? 'demo' : (ctx?.supabase ? 'live' : 'fallback');
+  if (ctx?.isDemoMode || !ctx?.supabase) {
+    opsStateLoadedDomains = new Set(expandOpsDomainTargets('all'));
+  }
+  state._loadedDomains = [...opsStateLoadedDomains];
+  opsStatePromise = null;
+  opsStateRevalidatePromise = null;
+  bumpOpsDataRevision();
+  scheduleOpsStateIdbPersist(state);
+}
+
+export function buildOpsPaginationHtml(paged) {
+  if (!paged || paged.totalItems <= 0) return '';
+  const sizeVal = paged.pageSize === 'all' ? 'all' : String(paged.pageSize);
+  return `<div class="table-pagination">
+    <div class="pagination-info">Showing ${paged.startIndex}–${paged.endIndex} of ${paged.totalItems}</div>
+    <div class="pagination-controls">
+      <label>Rows:
+        <select class="select page-size-select ops-page-size" aria-label="Rows per page">
+          <option value="25" ${sizeVal === '25' ? 'selected' : ''}>25</option>
+          <option value="50" ${sizeVal === '50' ? 'selected' : ''}>50</option>
+          <option value="100" ${sizeVal === '100' ? 'selected' : ''}>100</option>
+          <option value="all" ${sizeVal === 'all' ? 'selected' : ''}>All Rows</option>
+        </select>
+      </label>
+      <button type="button" class="btn btn-sm btn-secondary ops-page-prev" ${paged.page <= 1 ? 'disabled' : ''}>Prev</button>
+      <span class="pagination-page-label">Page ${paged.page} / ${paged.totalPages}</span>
+      <button type="button" class="btn btn-sm btn-secondary ops-page-next" ${paged.page >= paged.totalPages ? 'disabled' : ''}>Next</button>
+    </div>
+  </div>`;
+}
+
+export function bindOpsPagination(slotEl, paged, onChange) {
+  if (!slotEl || !paged || paged.totalItems <= 0) return;
+  slotEl.querySelector('.ops-page-size')?.addEventListener('change', e => {
+    const val = e.target.value;
+    onChange(1, val === 'all' ? 'all' : Number(val));
+  });
+  slotEl.querySelector('.ops-page-prev')?.addEventListener('click', () => {
+    if (paged.page > 1) onChange(paged.page - 1, paged.pageSize);
+  });
+  slotEl.querySelector('.ops-page-next')?.addEventListener('click', () => {
+    if (paged.page < paged.totalPages) onChange(paged.page + 1, paged.pageSize);
+  });
+}
+
+let xlsxModulePromise = null;
+export async function loadXlsx() {
+  if (!xlsxModulePromise) {
+    xlsxModulePromise = import('/vendor/xlsx.mjs')
+      .then(m => (m.read ? m : m.default || m))
+      .catch(async () => {
+        const cdn = await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/xlsx.mjs');
+        return cdn.read ? cdn : cdn.default || cdn;
+      });
+  }
+  return xlsxModulePromise;
+}
+
+export function esc(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function fmtIdr(val) {
+  return `Rp ${Math.round(Number(val || 0)).toLocaleString('id-ID')}`;
+}
+
+export function showFloatingSavedToast(msg, tone = 'info') {
+  if (typeof document === 'undefined' || !document.body) return;
+  let wrap = document.getElementById('ops-toast-wrap');
+  if (!wrap) {
+    wrap = document.createElement('div');
+    wrap.id = 'ops-toast-wrap';
+    wrap.className = 'ops-toast-wrap';
+    document.body.appendChild(wrap);
+  }
+  const item = document.createElement('div');
+  item.className = `ops-toast-item ops-toast-${tone}`;
+  item.setAttribute('role', 'status');
+  item.textContent = tone === 'ok' ? `✓ ${msg}` : msg;
+  wrap.appendChild(item);
+  setTimeout(() => {
+    item.classList.add('is-leaving');
+    setTimeout(() => item.remove(), 220);
+  }, 4200);
+}
+
+export function showInlineBanner(host, msg, tone = 'info') {
+  showFloatingSavedToast(msg, tone);
+  if (!host) return;
+  const old = host.querySelector('.ops-flash-banner');
+  if (old) old.remove();
+  const div = document.createElement('div');
+  div.className = `ops-flash-banner ops-flash-${tone}`;
+  div.setAttribute('role', 'status');
+  div.textContent = tone === 'ok' ? `✓ ${msg}` : msg;
+  host.prepend(div);
+  setTimeout(() => div.remove(), 6000);
+}
+
+export async function openPrintHtml(title, bodyHtml, landscape = false) {
+  const { openDomPrintPreview } = await loadDriverReportsModule();
+  openDomPrintPreview({
+    title,
+    pagesHtml: `<div class="drv-pdf-sheet">${bodyHtml}</div>`,
+    landscape
+  });
+}
+
+export async function exportSheetXlsx(filename, sheetName, aoa) {
+  const XLSX = await loadXlsx();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+  XLSX.writeFile(wb, filename);
+}
+
+export async function exportMultiSheetAoaXlsx(filename, sheets = []) {
+  const XLSX = await loadXlsx();
+  const wb = XLSX.utils.book_new();
+  for (const sh of sheets) {
+    const ws = XLSX.utils.aoa_to_sheet(Array.isArray(sh?.aoa) ? sh.aoa : []);
+    if (Array.isArray(sh?.cols) && sh.cols.length) ws['!cols'] = sh.cols;
+    if (Array.isArray(sh?.rows) && sh.rows.length) ws['!rows'] = sh.rows;
+    if (Array.isArray(sh?.merges) && sh.merges.length) ws['!merges'] = sh.merges;
+    XLSX.utils.book_append_sheet(wb, ws, String(sh?.name || 'Sheet').slice(0, 31));
+  }
+  XLSX.writeFile(wb, filename);
+}
+
+export async function exportMultiSheetObjectsXlsx(filename, sheets = []) {
+  const XLSX = await loadXlsx();
+  const wb = XLSX.utils.book_new();
+  for (const sh of sheets) {
+    const headers = Array.isArray(sh.headers) ? sh.headers : [];
+    const rows = Array.isArray(sh.rows) ? sh.rows : [];
+    const ws = XLSX.utils.json_to_sheet(rows, headers.length ? { header: headers } : undefined);
+    const colsSource = headers.length ? headers : Object.keys(rows[0] || {});
+    ws['!cols'] = colsSource.map(h => ({ wch: Math.max(14, String(h).length + 4) }));
+    XLSX.utils.book_append_sheet(wb, ws, String(sh.name || 'Sheet').slice(0, 31));
+  }
+  XLSX.writeFile(wb, filename);
+}
+
+export function downloadOpsCsvObjects(headers, rows, filename) {
+  const escCsv = v => {
+    const s = String(v ?? '');
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = [
+    headers.map(escCsv).join(','),
+    ...(rows || []).map(r => headers.map(h => escCsv(r?.[h] ?? '')).join(','))
+  ].join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function readOpsSpreadsheetObjects(file) {
+  const name = String(file?.name || '');
+  if (/\.csv$/i.test(name)) {
+    const text = String(await file.text()).replace(/^\uFEFF/, '');
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let inQuotes = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQuotes) {
+        if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') inQuotes = false;
+        else cell += ch;
+      } else if (ch === '"') inQuotes = true;
+      else if (ch === ',') { row.push(cell); cell = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell);
+        if (row.some(c => c.trim() !== '')) rows.push(row);
+        row = [];
+        cell = '';
+      } else cell += ch;
+    }
+    row.push(cell);
+    if (row.some(c => c.trim() !== '')) rows.push(row);
+    if (rows.length < 2) return [];
+    const headers = rows[0].map(h => String(h || '').trim());
+    return rows.slice(1).map(cols => {
+      const obj = {};
+      headers.forEach((h, idx) => { if (h) obj[h] = cols[idx] ?? ''; });
+      return obj;
+    });
+  }
+  const XLSX = await loadXlsx();
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false });
+  const firstSheet = wb.SheetNames[0];
+  if (!firstSheet) throw new Error('File spreadsheet kosong.');
+  return XLSX.utils.sheet_to_json(wb.Sheets[firstSheet], { defval: '' });
+}
+
+// ============================================================================
+// State Adapter (Demo LocalStorage + Live Supabase)
+// ============================================================================
+export function readStoredPlanManual() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STATIONERY_PLAN_MANUAL_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveStoredPlanManual(map) {
+  try {
+    localStorage.setItem(STATIONERY_PLAN_MANUAL_KEY, JSON.stringify(map || {}));
+  } catch {}
+}
+
+export function readStoredPrDrafts() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STATIONERY_PR_DRAFTS_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredPrDrafts(drafts) {
+  try {
+    localStorage.setItem(STATIONERY_PR_DRAFTS_KEY, JSON.stringify(Array.isArray(drafts) ? drafts : []));
+  } catch {}
+}
+
+export function readStoredStockDrafts() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STATIONERY_STOCK_DRAFTS_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredStockDrafts(drafts) {
+  try {
+    localStorage.setItem(STATIONERY_STOCK_DRAFTS_KEY, JSON.stringify(Array.isArray(drafts) ? drafts : []));
+  } catch {}
+}
+
+export function readStoredDepartments() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STATIONERY_DEPTS_KEY) || 'null');
+    return Array.isArray(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredDepartments(depts) {
+  try {
+    localStorage.setItem(STATIONERY_DEPTS_KEY, JSON.stringify(depts || []));
+  } catch {}
+}
+
+export function readStoredMaterialMeta() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STATIONERY_MATERIAL_META_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveStoredMaterialMeta(meta) {
+  try {
+    localStorage.setItem(STATIONERY_MATERIAL_META_KEY, JSON.stringify(meta || {}));
+  } catch {}
+}
+
+export function extractMaterialMetaMap(items = [], stkMod = null) {
+  const normCode = stkMod?.normalizeMaterialCode || (v => String(v || '').trim());
+  const defPUnit = stkMod?.deriveDefaultPurchaseUnit || ((_, u) => String(u || 'PCS').trim().toUpperCase());
+  const out = {};
+  for (const it of items || []) {
+    const code = normCode(it?.item_code, 0);
+    if (!code) continue;
+    out[code] = {
+      purchase_unit: String(it?.purchase_unit || defPUnit(it?.item_name || '', it?.unit || 'PCS')).trim().toUpperCase(),
+      conversion_qty: Math.max(1, Number(it?.conversion_qty ?? 1) || 1),
+      warehouse_capacity: Math.max(0, Math.round(Number(it?.warehouse_capacity ?? 0) || 0)),
+      min_purchase_qty: Math.max(1, Number(it?.min_purchase_qty) || 1)
+    };
+  }
+  return out;
+}
+
+export function mergeMaterialMeta(items = [], metaMap = {}, stkMod = null) {
+  const normCode = stkMod?.normalizeMaterialCode || (v => String(v || '').trim());
+  const normItems = stkMod?.normalizeStationeryItems || (arr => Array.isArray(arr) ? arr : []);
+  return normItems(
+    (items || []).map(it => {
+      const code = normCode(it?.item_code, 0);
+      const meta = (code && metaMap?.[code]) || (it?.item_code && metaMap?.[it.item_code]) || null;
+      if (!meta) return it;
+      return {
+        ...it,
+        purchase_unit: meta.purchase_unit || it.purchase_unit,
+        conversion_qty: meta.conversion_qty ?? it.conversion_qty,
+        warehouse_capacity: meta.warehouse_capacity ?? it.warehouse_capacity,
+        min_purchase_qty: meta.min_purchase_qty ?? it.min_purchase_qty
+      };
+    })
+  );
+}
+
+export function toSqlStationeryItemRow(it) {
+  return {
+    id: String(it.id),
+    item_code: String(it.item_code),
+    item_name: String(it.item_name),
+    unit: String(it.unit || 'PCS'),
+    opening_stock: Number(it.opening_stock ?? 0),
+    current_stock: Number(it.current_stock ?? 0),
+    min_stock: Number(it.min_stock ?? 2),
+    is_active: it.is_active !== false,
+    updated_at: new Date().toISOString()
+  };
+}
+
+export function buildEmptyLiveOpsState() {
+  const settings = normalizeOpsSettings(DEFAULT_OPS_SETTINGS);
+  const stationeryDepartments = buildFallbackStationeryDepts([], settings.stationery.canonicalSlocs);
+  settings.stationery.canonicalSlocs = stationeryDepartments.map(d => d.name);
+  return {
+    settings,
+    calendarDays: [],
+    uploadBatches: [],
+    rawEvents: [],
+    rawEventStats: null,
+    staffReviews: [],
+    staffMealOverrides: [],
+    conditionalHolidays: [],
+    cutiBalances: [],
+    driverSchedules: [],
+    driverReconciliations: [],
+    driverAdjustments: { kurangGajiByDriver: {} },
+    stationeryItems: [],
+    stationeryDepartments,
+    stationeryMovements: [],
+    stationeryPlanManual: readStoredPlanManual(),
+    stationeryPrDrafts: readStoredPrDrafts(),
+    stationeryStockDrafts: readStoredStockDrafts(),
+    hrmsConfig: readStoredDemoHrmsConfig()
+  };
+}
+
+async function buildInitialDemoOpsState() {
+  const [seedMod, stkMod] = await Promise.all([loadOpsSeedModule(), loadStationeryLogicModule()]);
+  _cachedSeedEmployees = seedMod.SEED_EMPLOYEES;
+  const settings = normalizeOpsSettings(DEFAULT_OPS_SETTINGS);
+  const stationeryDepartments = stkMod.normalizeStationeryDepartments(seedMod.SEED_STATIONERY_DEPARTMENTS, settings.stationery.canonicalSlocs);
+  settings.stationery.canonicalSlocs = stationeryDepartments.map(d => d.name);
+  return {
+    settings,
+    calendarDays: structuredClone(seedMod.SEED_CALENDAR_DAYS),
+    uploadBatches: structuredClone(seedMod.SEED_ATTENDANCE_BATCHES),
+    rawEvents: structuredClone(seedMod.SEED_ATTENDANCE_EVENTS),
+    rawEventStats: null,
+    staffReviews: structuredClone(seedMod.SEED_STAFF_REVIEWS),
+    staffMealOverrides: structuredClone(seedMod.SEED_STAFF_MEAL_OVERRIDES),
+    conditionalHolidays: [],
+    cutiBalances: structuredClone(seedMod.SEED_CUTI_BALANCES),
+    driverSchedules: structuredClone(seedMod.SEED_DRIVER_SCHEDULES),
+    driverReconciliations: structuredClone(seedMod.SEED_DRIVER_RECONCILIATIONS),
+    driverAdjustments: structuredClone(seedMod.SEED_DRIVER_ADJUSTMENTS),
+    stationeryItems: stkMod.normalizeStationeryItems(structuredClone(seedMod.SEED_STATIONERY_ITEMS)),
+    stationeryDepartments,
+    stationeryMovements: structuredClone(seedMod.SEED_STATIONERY_MOVEMENTS),
+    stationeryPlanManual: readStoredPlanManual(),
+    stationeryPrDrafts: readStoredPrDrafts(),
+    stationeryStockDrafts: readStoredStockDrafts(),
+    hrmsConfig: readStoredDemoHrmsConfig()
+  };
+}
+
+export async function readDemoOpsState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DEMO_OPS_STORAGE_KEY) || 'null');
+    if (raw && typeof raw === 'object') {
+      const [seedMod, stkMod] = await Promise.all([loadOpsSeedModule(), loadStationeryLogicModule()]);
+      _cachedSeedEmployees = seedMod.SEED_EMPLOYEES;
+      const settings = normalizeOpsSettings(raw.settings || DEFAULT_OPS_SETTINGS);
+      const rawDepts = Array.isArray(raw.stationeryDepartments) && raw.stationeryDepartments.length
+        ? raw.stationeryDepartments
+        : (readStoredDepartments() || seedMod.SEED_STATIONERY_DEPARTMENTS);
+      const stationeryDepartments = stkMod.normalizeStationeryDepartments(rawDepts, settings.stationery.canonicalSlocs);
+      settings.stationery.canonicalSlocs = stationeryDepartments.map(d => d.name);
+
+      let atkItems = stkMod.normalizeStationeryItems(
+        Array.isArray(raw.stationeryItems) && raw.stationeryItems.length ? raw.stationeryItems : seedMod.SEED_STATIONERY_ITEMS
+      );
+      let atkMovements = Array.isArray(raw.stationeryMovements) ? raw.stationeryMovements : structuredClone(seedMod.SEED_STATIONERY_MOVEMENTS);
+
+      if (!localStorage.getItem(ATK_STOCK_CLEANUP_KEY)) {
+        atkItems = atkItems.map(it => ({ ...it, opening_stock: 0, current_stock: 0 }));
+        atkMovements = [];
+      }
+
+      const nextState = {
+        settings,
+        calendarDays: Array.isArray(raw.calendarDays) ? raw.calendarDays : structuredClone(seedMod.SEED_CALENDAR_DAYS),
+        uploadBatches: Array.isArray(raw.uploadBatches) ? raw.uploadBatches : structuredClone(seedMod.SEED_ATTENDANCE_BATCHES),
+        rawEvents: Array.isArray(raw.rawEvents) ? raw.rawEvents : structuredClone(seedMod.SEED_ATTENDANCE_EVENTS),
+        rawEventStats: null,
+        staffReviews: Array.isArray(raw.staffReviews) ? raw.staffReviews : structuredClone(seedMod.SEED_STAFF_REVIEWS),
+        staffMealOverrides: Array.isArray(raw.staffMealOverrides) ? raw.staffMealOverrides : structuredClone(seedMod.SEED_STAFF_MEAL_OVERRIDES),
+        conditionalHolidays: Array.isArray(raw.conditionalHolidays) ? raw.conditionalHolidays : [],
+        cutiBalances: Array.isArray(raw.cutiBalances) ? raw.cutiBalances : structuredClone(seedMod.SEED_CUTI_BALANCES),
+        driverSchedules: Array.isArray(raw.driverSchedules) ? raw.driverSchedules : structuredClone(seedMod.SEED_DRIVER_SCHEDULES),
+        driverReconciliations: Array.isArray(raw.driverReconciliations) ? raw.driverReconciliations : structuredClone(seedMod.SEED_DRIVER_RECONCILIATIONS),
+        driverAdjustments: raw.driverAdjustments && typeof raw.driverAdjustments === 'object' ? raw.driverAdjustments : structuredClone(seedMod.SEED_DRIVER_ADJUSTMENTS),
+        stationeryItems: atkItems,
+        stationeryDepartments,
+        stationeryMovements: atkMovements,
+        stationeryPlanManual: raw.stationeryPlanManual && typeof raw.stationeryPlanManual === 'object'
+          ? raw.stationeryPlanManual
+          : readStoredPlanManual(),
+        stationeryPrDrafts: Array.isArray(raw.stationeryPrDrafts)
+          ? raw.stationeryPrDrafts
+          : readStoredPrDrafts(),
+        stationeryStockDrafts: Array.isArray(raw.stationeryStockDrafts)
+          ? raw.stationeryStockDrafts
+          : readStoredStockDrafts(),
+        hrmsConfig: raw.hrmsConfig && typeof raw.hrmsConfig === 'object'
+          ? normalizeHrmsConnectorConfig(raw.hrmsConfig)
+          : readStoredDemoHrmsConfig()
+      };
+      if (!localStorage.getItem(ATK_STOCK_CLEANUP_KEY)) {
+        localStorage.setItem(ATK_STOCK_CLEANUP_KEY, '1');
+        saveDemoOpsState(nextState);
+      }
+      return nextState;
+    }
+  } catch {}
+  localStorage.setItem(ATK_STOCK_CLEANUP_KEY, '1');
+  const initial = await buildInitialDemoOpsState();
+  saveDemoOpsState(initial);
+  return initial;
+}
+
+export function saveDemoOpsState(nextState) {
+  try {
+    localStorage.setItem(DEMO_OPS_STORAGE_KEY, JSON.stringify(nextState));
+  } catch {}
+  bumpOpsDataRevision();
+  return nextState;
+}
+
+export function applyOpsSettingsRows(state, settingsRows, materialMeta) {
+  let deptRows = null;
+  let nextMeta = materialMeta || readStoredMaterialMeta();
+  if (Array.isArray(settingsRows)) {
+    const opsRow = settingsRows.find(r => r.key === OPS_SETTINGS_KEY);
+    const adjRow = settingsRows.find(r => r.key === DRIVER_ADJUSTMENTS_KEY);
+    const deptRow = settingsRows.find(r => r.key === STATIONERY_DEPTS_KEY);
+    const planRow = settingsRows.find(r => r.key === STATIONERY_PLAN_MANUAL_KEY);
+    const draftsRow = settingsRows.find(r => r.key === STATIONERY_PR_DRAFTS_KEY);
+    const stockDraftsRow = settingsRows.find(r => r.key === STATIONERY_STOCK_DRAFTS_KEY);
+    const matMetaRow = settingsRows.find(r => r.key === STATIONERY_MATERIAL_META_KEY);
+    const hrmsRow = settingsRows.find(r => r.key === HRMS_CONNECTOR_SETTINGS_KEY);
+    if (opsRow?.value) state.settings = normalizeOpsSettings(opsRow.value);
+    if (adjRow?.value && typeof adjRow.value === 'object') state.driverAdjustments = adjRow.value;
+    if (Array.isArray(deptRow?.value)) deptRows = deptRow.value;
+    if (planRow?.value && typeof planRow.value === 'object') state.stationeryPlanManual = planRow.value;
+    if (Array.isArray(draftsRow?.value)) state.stationeryPrDrafts = draftsRow.value;
+    if (Array.isArray(stockDraftsRow?.value)) state.stationeryStockDrafts = stockDraftsRow.value;
+    if (matMetaRow?.value && typeof matMetaRow.value === 'object') {
+      nextMeta = { ...nextMeta, ...matMetaRow.value };
+    }
+    if (hrmsRow?.value && typeof hrmsRow.value === 'object') {
+      state.hrmsConfig = normalizeHrmsConnectorConfig(hrmsRow.value);
+    }
+  }
+  state.stationeryDepartments = buildFallbackStationeryDepts(
+    deptRows || readStoredDepartments(),
+    state.settings.stationery.canonicalSlocs
+  );
+  state.settings.stationery.canonicalSlocs = state.stationeryDepartments.map(d => d.name);
+  return nextMeta;
+}
+
+export async function fetchStaffAttendanceSummaryRpc(sb, startDate, endDate, entity = 'ALL') {
+  if (!sb || typeof sb.rpc !== 'function' || !startDate || !endDate) return null;
+  try {
+    const { data, error } = await sb.rpc('get_staff_attendance_summary_rpc', {
+      p_start_date: startDate,
+      p_end_date: endDate,
+      p_entity: entity || 'ALL'
+    });
+    if (error || !data || typeof data !== 'object') return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchStationeryPeriodikBundleRpc(sb, monthKey = null, horizon = '2w') {
+  if (!sb || typeof sb.rpc !== 'function') return null;
+  try {
+    const { data, error } = await sb.rpc('get_stationery_periodik_bundle', {
+      p_month: monthKey || null,
+      p_horizon: horizon || '2w'
+    });
+    if (error || !data || typeof data !== 'object') return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchFreshLiveOpsState(sb, domain = 'all', baseState = null) {
+  const targetDomain = normalizeOpsDomainKey(domain);
+  const loadedTargets = expandOpsDomainTargets(targetDomain);
+  const state = baseState && typeof baseState === 'object' ? { ...baseState } : buildEmptyLiveOpsState();
+  const daysBack = (targetDomain === 'attendance' || targetDomain === 'attendance_upload') ? 75 : 120;
+  const cutoffIso = resolveOpsCutoffIso(daysBack);
+
+  try {
+    if (typeof sb.rpc === 'function') {
+      const rpcRes = await sb.rpc('list_ops_domain_bundle', { p_domain: targetDomain, p_days_back: daysBack });
+      if (!rpcRes?.error && rpcRes?.data && typeof rpcRes.data === 'object') {
+        const bundle = rpcRes.data;
+        const materialMeta = applyOpsSettingsRows(state, bundle.settingsRows, readStoredMaterialMeta());
+        if (Array.isArray(bundle.calendarDays)) state.calendarDays = bundle.calendarDays;
+        if (Array.isArray(bundle.uploadBatches)) state.uploadBatches = bundle.uploadBatches;
+        if (Array.isArray(bundle.rawEvents)) state.rawEvents = bundle.rawEvents;
+        if (bundle.rawEventStats && typeof bundle.rawEventStats === 'object') {
+          state.rawEventStats = bundle.rawEventStats;
+        } else if (targetDomain === 'all' || targetDomain === 'attendance') {
+          state.rawEventStats = null;
+        }
+        if (Array.isArray(bundle.staffReviews)) state.staffReviews = bundle.staffReviews;
+        if (Array.isArray(bundle.conditionalHolidays)) state.conditionalHolidays = bundle.conditionalHolidays;
+        if (Array.isArray(bundle.cutiBalances)) state.cutiBalances = bundle.cutiBalances;
+        if (Array.isArray(bundle.staffMealOverrides)) state.staffMealOverrides = bundle.staffMealOverrides;
+        if (Array.isArray(bundle.driverSchedules)) state.driverSchedules = bundle.driverSchedules;
+        if (Array.isArray(bundle.driverReconciliations)) state.driverReconciliations = bundle.driverReconciliations;
+        if (Array.isArray(bundle.stationeryItems) && (bundle.stationeryItems.length || state.stationeryItems.length)) {
+          const stkMod = await loadStationeryLogicModule();
+          state.stationeryItems = bundle.stationeryItems.length
+            ? mergeMaterialMeta(bundle.stationeryItems, materialMeta, stkMod)
+            : mergeMaterialMeta(state.stationeryItems, materialMeta, stkMod);
+        }
+        if (Array.isArray(bundle.stationeryMovements)) state.stationeryMovements = bundle.stationeryMovements;
+        return { state, loadedTargets };
+      }
+      if (rpcRes?.error && !isMissingOpsRpcError(rpcRes.error)) {
+        console.warn('Operational RPC bundle fallback:', rpcRes.error.message || rpcRes.error);
+      }
+    }
+
+    const needCalendar = targetDomain === 'all' || targetDomain === 'attendance' || targetDomain === 'driver';
+    const needAttendance = targetDomain === 'all' || targetDomain === 'attendance';
+    const needUploadSlim = targetDomain === 'attendance_upload';
+    const needDriver = targetDomain === 'all' || targetDomain === 'driver';
+    const needVehicle = targetDomain === 'all' || targetDomain === 'driver' || targetDomain === 'driver_schedule' || targetDomain === 'vehicle';
+    const needStationery = targetDomain === 'all' || targetDomain === 'stationery';
+
+    const queryPlan = [];
+    const runTask = (slotName, promise) => queryPlan.push([slotName, promise]);
+
+    runTask('settings', sb.from('portal_settings').select('key,value').in('key', [
+      OPS_SETTINGS_KEY,
+      DRIVER_ADJUSTMENTS_KEY,
+      STATIONERY_DEPTS_KEY,
+      STATIONERY_PLAN_MANUAL_KEY,
+      STATIONERY_PR_DRAFTS_KEY,
+      STATIONERY_STOCK_DRAFTS_KEY,
+      STATIONERY_MATERIAL_META_KEY,
+      HRMS_CONNECTOR_SETTINGS_KEY
+    ]));
+
+    if (needCalendar) {
+      runTask('calendarDays', sb.from('attendance_calendar_days').select('*').order('cal_date', { ascending: true }));
+      const evQuery = sb.from('attendance_raw_events').select('*');
+      runTask('rawEvents', (typeof evQuery.gte === 'function' ? evQuery.gte('work_date', cutoffIso) : evQuery)
+        .order('work_date', { ascending: false })
+        .limit(2500));
+    } else if (needUploadSlim) {
+      runTask('uploadBatches', sb.from('attendance_upload_batches').select('*').order('created_at', { ascending: false }).limit(30));
+      const excQuery = sb.from('attendance_raw_events').select('*');
+      runTask('rawEvents', (typeof excQuery.eq === 'function' ? excQuery.eq('is_exception', true) : excQuery)
+        .order('work_date', { ascending: false })
+        .limit(500));
+    }
+
+    if (needAttendance) {
+      runTask('uploadBatches', sb.from('attendance_upload_batches').select('*').order('created_at', { ascending: false }).limit(30));
+      const revQuery = sb.from('staff_attendance_reviews').select('*');
+      runTask('staffReviews', typeof revQuery.gte === 'function' ? revQuery.gte('work_date', cutoffIso) : revQuery);
+      runTask('conditionalHolidays', sb.from('staff_conditional_holidays').select('*'));
+      runTask('cutiBalances', sb.from('employee_leave_balances').select('*').order('employee_name', { ascending: true }));
+      const mealQuery = sb.from('staff_meal_overrides').select('*');
+      runTask('staffMealOverrides', typeof mealQuery.gte === 'function' ? mealQuery.gte('work_date', cutoffIso) : mealQuery);
+    }
+
+    if (needVehicle) {
+      const drvQuery = sb.from('driver_daily_schedules').select('*');
+      runTask('driverSchedules', (typeof drvQuery.gte === 'function' ? drvQuery.gte('work_date', cutoffIso) : drvQuery)
+        .order('work_date', { ascending: false }));
+    }
+
+    if (needDriver) {
+      const recQuery = sb.from('driver_attendance_reconciliations').select('*');
+      runTask('driverReconciliations', typeof recQuery.gte === 'function' ? recQuery.gte('work_date', cutoffIso) : recQuery);
+    }
+
+    if (needStationery) {
+      runTask('stationeryItems', sb.from('stationery_items').select('*').order('item_name', { ascending: true }));
+      runTask('stationeryMovements', sb.from('stationery_movements').select('*').order('tx_date', { ascending: false }).order('created_at', { ascending: false }).limit(5000));
+    }
+
+    const settled = await Promise.allSettled(queryPlan.map(([, p]) => p));
+    const results = Object.create(null);
+    queryPlan.forEach(([name], i) => {
+      results[name] = settled[i]?.status === 'fulfilled' ? settled[i].value : null;
+    });
+
+    const materialMeta = applyOpsSettingsRows(state, results.settings?.data, readStoredMaterialMeta());
+
+    if (Array.isArray(results.calendarDays?.data)) state.calendarDays = results.calendarDays.data;
+    if (Array.isArray(results.uploadBatches?.data)) state.uploadBatches = results.uploadBatches.data;
+    if (Array.isArray(results.rawEvents?.data)) {
+      state.rawEvents = results.rawEvents.data;
+      if (needCalendar) state.rawEventStats = null;
+    }
+    if (Array.isArray(results.staffReviews?.data)) state.staffReviews = results.staffReviews.data;
+    if (Array.isArray(results.conditionalHolidays?.data)) state.conditionalHolidays = results.conditionalHolidays.data;
+    if (Array.isArray(results.cutiBalances?.data)) state.cutiBalances = results.cutiBalances.data;
+    if (Array.isArray(results.driverSchedules?.data)) state.driverSchedules = results.driverSchedules.data;
+    if (needStationery) {
+      const stkMod = await loadStationeryLogicModule();
+      if (Array.isArray(results.stationeryItems?.data) && results.stationeryItems.data.length) {
+        state.stationeryItems = mergeMaterialMeta(results.stationeryItems.data, materialMeta, stkMod);
+      } else {
+        state.stationeryItems = mergeMaterialMeta(state.stationeryItems, materialMeta, stkMod);
+      }
+      if (Array.isArray(results.stationeryMovements?.data)) state.stationeryMovements = results.stationeryMovements.data;
+    }
+    if (Array.isArray(results.driverReconciliations?.data)) state.driverReconciliations = results.driverReconciliations.data;
+    if (Array.isArray(results.staffMealOverrides?.data)) state.staffMealOverrides = results.staffMealOverrides.data;
+  } catch (err) {
+    console.warn('Operational schema check fallback:', err?.message || err);
+  }
+  return { state, loadedTargets };
+}
+
+export function triggerOpsBackgroundRevalidate(sb, modeKey, domain = 'all') {
+  if (opsStateRevalidatePromise || opsStatePromise || !sb) return;
+  const targetDomain = normalizeOpsDomainKey(domain);
+  opsStateRevalidatePromise = fetchFreshLiveOpsState(sb, targetDomain, opsStateCache)
+    .then(({ state: fresh, loadedTargets }) => {
+      opsStateCache = fresh;
+      opsStateCacheAt = Date.now();
+      opsStateCacheMode = modeKey;
+      loadedTargets.forEach(d => opsStateLoadedDomains.add(d));
+      fresh._loadedDomains = [...opsStateLoadedDomains];
+      bumpOpsDataRevision();
+      cacheSet(OPS_STATE_IDB_KEY, fresh).catch(() => {});
+      return fresh;
+    })
+    .catch(() => null)
+    .finally(() => {
+      opsStateRevalidatePromise = null;
+    });
+}
+
+export async function loadOpsState(ctx, force = false, options = {}) {
+  const domain = normalizeOpsDomainKey(options?.domain || 'all');
+  const requiredTargets = expandOpsDomainTargets(domain);
+  const modeKey = ctx.isDemoMode ? 'demo' : (ctx.supabase ? 'live' : 'fallback');
+  const hasAllDomainsLoaded = () => requiredTargets.every(d => opsStateLoadedDomains.has(d));
+
+  if (!force && opsStateCache && opsStateCacheMode === modeKey && hasAllDomainsLoaded()) {
+    if ((Date.now() - opsStateCacheAt) >= OPS_STATE_TTL_MS && modeKey === 'live') {
+      triggerOpsBackgroundRevalidate(ctx.supabase, modeKey, domain);
+    }
+    return opsStateCache;
+  }
+  if (ctx.isDemoMode || !ctx.supabase) {
+    const demoState = await readDemoOpsState();
+    opsStateCache = demoState;
+    opsStateCacheAt = Date.now();
+    opsStateCacheMode = modeKey;
+    opsStateLoadedDomains = new Set(expandOpsDomainTargets('all'));
+    return demoState;
+  }
+  if (!force && opsStatePromise && hasAllDomainsLoaded()) {
+    return opsStatePromise;
+  }
+  const sb = ctx.supabase;
+  const fetchTask = (async () => {
+    if (!force && !opsStateCache) {
+      const idb = await cacheGet(OPS_STATE_IDB_KEY, { maxAgeMs: OPS_STATE_IDB_MAX_AGE_MS }).catch(() => null);
+      if (idb?.value && typeof idb.value === 'object' && idb.value.settings) {
+        opsStateCache = idb.value;
+        opsStateCacheAt = idb.savedAt || Date.now();
+        opsStateCacheMode = modeKey;
+        const storedDomains = Array.isArray(idb.value._loadedDomains) && idb.value._loadedDomains.length
+          ? idb.value._loadedDomains
+          : OPS_ALL_DOMAINS;
+        opsStateLoadedDomains = new Set(storedDomains);
+        if (hasAllDomainsLoaded()) {
+          if (idb.stale || (Date.now() - opsStateCacheAt) >= OPS_STATE_TTL_MS) {
+            triggerOpsBackgroundRevalidate(sb, modeKey, domain);
+          }
+          return opsStateCache;
+        }
+      }
+    }
+    const { state, loadedTargets } = await fetchFreshLiveOpsState(sb, domain, opsStateCache);
+    opsStateCache = state;
+    opsStateCacheAt = Date.now();
+    opsStateCacheMode = modeKey;
+    loadedTargets.forEach(d => opsStateLoadedDomains.add(d));
+    state._loadedDomains = [...opsStateLoadedDomains];
+    bumpOpsDataRevision();
+    cacheSet(OPS_STATE_IDB_KEY, state).catch(() => {});
+    return state;
+  })();
+
+  if (domain === 'all' && !opsStatePromise) {
+    opsStatePromise = fetchTask.finally(() => {
+      opsStatePromise = null;
+    });
+    return opsStatePromise;
+  }
+  return fetchTask;
+}
+
+export function preloadOpsState(ctx, options = {}) {
+  const domainTask = loadOpsState(ctx, false, options).catch(() => null);
+  const view = String(options?.view || '');
+  if (!ctx?.isDemoMode && typeof ctx?.supabase?.rpc === 'function' && view) {
+    const hostEl = typeof document !== 'undefined' ? document.getElementById('main-content') : null;
+    const todayIso = getLocalTodayIso();
+    if (view === 'attendanceStaffManagement') {
+      const df = hostEl?.dataset?.staffDateFrom || todayIso;
+      const dtRaw = hostEl?.dataset?.staffDateTo || df;
+      const dt = dtRaw < df ? df : dtRaw;
+      const ent = hostEl?.dataset?.staffEntity || 'ALL';
+      void callStaffComputedRpc(ctx.supabase, { startDate: df, endDate: dt, entity: ent, mode: 'manage' });
+    } else if (view === 'attendanceStaffReports') {
+      const activeCard = hostEl?.dataset?.staffRepCard || 'absensi';
+      const ent = hostEl?.dataset?.staffRepEntity || 'ALL';
+      if (activeCard === 'uang_makan') {
+        const anchor = hostEl?.dataset?.staffMealAnchor || todayIso;
+        void callStaffMealRpc(ctx.supabase, { anchorDate: anchor, entity: ent });
+      } else {
+        const seedSettings = opsStateCache?.settings || DEFAULT_OPS_SETTINGS;
+        const periodKey = hostEl?.dataset?.staffRepPeriod || getStaffPayrollPeriodKeyForDate(todayIso, seedSettings);
+        const absWin = getStaffPayrollPeriodWindow(periodKey, seedSettings);
+        void callStaffComputedRpc(ctx.supabase, { startDate: absWin.startDate, endDate: absWin.endDate, entity: ent, mode: 'report' });
+      }
+    }
+  }
+  return domainTask;
+}
+
+let liveEmployeesCache = null;
+let liveEmployeesFetchPromise = null;
+
+export async function ensureLiveEmployeesLoaded(ctx) {
+  const fromDir = Array.isArray(ctx?.getEmployees?.()) ? ctx.getEmployees() : [];
+  if (fromDir.some(e => Boolean(normalizeUuidOrNull(e?.id)))) {
+    liveEmployeesCache = fromDir;
+    return fromDir;
+  }
+  if (ctx?.isDemoMode || !ctx?.supabase) {
+    if (fromDir.length) return fromDir;
+    if (!_cachedSeedEmployees.length) {
+      const { SEED_EMPLOYEES } = await loadOpsSeedModule();
+      _cachedSeedEmployees = SEED_EMPLOYEES;
+    }
+    return [..._cachedSeedEmployees];
+  }
+  if (Array.isArray(liveEmployeesCache) && liveEmployeesCache.some(e => Boolean(normalizeUuidOrNull(e?.id)))) {
+    return liveEmployeesCache;
+  }
+  if (!liveEmployeesFetchPromise) {
+    liveEmployeesFetchPromise = (async () => {
+      try {
+        const all = [];
+        for (let offset = 0; offset < 5000; offset += 1000) {
+          let q = ctx.supabase
+            .from('employees')
+            .select('id,applicant_id,employee_no,full_name,department,position,employment_status,join_date,home_base,company_entity');
+          if (typeof q.order === 'function') q = q.order('created_at', { ascending: false }).order('id', { ascending: true });
+          if (typeof q.range === 'function') q = q.range(offset, offset + 999);
+          else if (typeof q.limit === 'function') q = q.limit(1000);
+          const res = await q;
+          if (res?.error || !Array.isArray(res?.data) || !res.data.length) break;
+          all.push(...res.data);
+          if (typeof q.range !== 'function' || res.data.length < 1000) break;
+        }
+        if (all.length) {
+          liveEmployeesCache = all;
+          return all;
+        }
+      } catch {}
+      return fromDir;
+    })().finally(() => {
+      liveEmployeesFetchPromise = null;
+    });
+  }
+  return liveEmployeesFetchPromise;
+}
+
+export function getAllKnownEmployees(ctx) {
+  const fromDir = Array.isArray(ctx?.getEmployees?.()) ? ctx.getEmployees() : [];
+  if (fromDir.length) return fromDir;
+  if (!ctx?.isDemoMode && ctx?.supabase) {
+    return Array.isArray(liveEmployeesCache) ? liveEmployeesCache : [];
+  }
+  return [..._cachedSeedEmployees];
+}
+
+export function renderBatchStatusBadge(status = '') {
+  const s = String(status || '').trim().toLowerCase();
+  if (s === 'failed') return '<span class="pill danger">Gagal</span>';
+  if (s === 'processing') return '<span class="pill gold">Diproses</span>';
+  if (s === 'partial_exceptions') return '<span class="pill gold">Ada Pengecualian</span>';
+  return '<span class="pill green">Tersimpan</span>';
+}
+
+export function chunkPunchesByEmpDate(punches, maxChunkSize = 1200) {
+  if (!Array.isArray(punches) || !punches.length) return [];
+  const groups = new Map();
+  for (const p of punches) {
+    const key = `${compactNik(p.employee_no || p.machine_pin || '') || normKey(p.employee_name || '')}|${p.work_date || ''}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  const chunks = [];
+  let current = [];
+  for (const grp of groups.values()) {
+    if (current.length > 0 && current.length + grp.length > maxChunkSize) {
+      chunks.push(current);
+      current = [];
+    }
+    current.push(...grp);
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
+}
+
+export function getStaffEmployeesList(ctx, settings, entityFilter = 'ALL', includeDrivers = false, { forMeal = false } = {}) {
+  return getAllKnownEmployees(ctx).filter(e => {
+    if (!isEmployeeActive(e)) return false;
+    if (isEmployeeExcludedFromAttendance(e, settings)) return false;
+    if (!includeDrivers && (/SOPIR|DRIVER/i.test(String(e.position || '')) || isEligibleDriverCheck(e, settings))) return false;
+    if (forMeal && isEmployeeExcludedFromMeal(e, settings)) return false;
+    if (entityFilter && entityFilter !== 'ALL') {
+      if (normalizeCompanyEntity(e.company_entity || 'MITRA') !== entityFilter) return false;
+    }
+    return true;
+  });
+}
+
+export const STAFF_CODE_CLASS_MAP = {
+  H: 'stf-code-h',
+  T: 'stf-code-warn',
+  PA: 'stf-code-warn',
+  DS: 'stf-code-warn',
+  A: 'stf-code-danger',
+  S: 'stf-code-info',
+  I: 'stf-code-info',
+  CT: 'stf-code-info',
+  CI: 'stf-code-ci',
+  PC: 'stf-code-pc',
+  L: 'stf-code-off',
+  OFF: 'stf-code-off'
+};
+
+export function getStaffCodeClass(code) {
+  return STAFF_CODE_CLASS_MAP[code] || 'stf-code-muted';
+}
+
+export async function syncPcLeaveAdjustmentsBatch(ctx, state, changes = []) {
+  if (!Array.isArray(changes) || !changes.length) return;
+  const isLiveDb = !ctx?.isDemoMode && Boolean(ctx?.supabase);
+  const employees = isLiveDb ? await ensureLiveEmployeesLoaded(ctx) : getAllKnownEmployees(ctx);
+  const empUuidByNik = new Map();
+  for (const e of employees || []) {
+    const nk = compactNik(e?.employee_no || '');
+    const uuid = normalizeUuidOrNull(e?.id);
+    if (nk && uuid && !empUuidByNik.has(nk)) empUuidByNik.set(nk, uuid);
+  }
+  const reconciled = reconcileAnnualLeaveRecords({
+    employees,
+    existingBalances: state.cutiBalances || [],
+    staffReviews: state.staffReviews || [],
+    settings: state.settings
+  });
+  const recByNik = new Map(reconciled.map(r => [compactNik(r.employee_no), r]));
+  const touchedNiks = new Set(changes.map(c => compactNik(c.nik)).filter(Boolean));
+  const upserts = [];
+  for (const nk of touchedNiks) {
+    const rec = recByNik.get(nk);
+    if (!rec) continue;
+    const safeEmpId = isLiveDb
+      ? (normalizeUuidOrNull(rec.employee_id) || empUuidByNik.get(nk) || null)
+      : (rec.employee_id || null);
+    const dbRow = {
+      id: rec.id,
+      employee_id: safeEmpId,
+      employee_no: rec.employee_no,
+      employee_name: rec.employee_name,
+      pt_entity: rec.pt_entity,
+      join_date: rec.join_date || null,
+      period_label: rec.period_label,
+      annual_quota: rec.annual_quota,
+      cuti_bersama_used: rec.cuti_bersama_used,
+      diambil_dates: rec.diambil_dates || [],
+      pending_dates: rec.pending_dates || [],
+      remaining_leave: rec.remaining_leave,
+      renewal_date: rec.renewal_date || null,
+      unmatched_employee: Boolean(rec.unmatched_employee),
+      confirmation_required: Boolean(rec.confirmation_required),
+      status: normalizeLeaveDbStatus(rec.status || '', rec.eligible_for_leave ?? (Number(rec.annual_quota || 0) > 0)),
+      notes: rec.notes || '',
+      updated_at: new Date().toISOString()
+    };
+    const existIdx = (state.cutiBalances || []).findIndex(b => compactNik(b.employee_no) === nk);
+    if (existIdx >= 0) state.cutiBalances[existIdx] = { ...state.cutiBalances[existIdx], ...dbRow };
+    else (state.cutiBalances ||= []).push(dbRow);
+    upserts.push(dbRow);
+  }
+  if (!upserts.length) return;
+  if (ctx.isDemoMode || !ctx.supabase) {
+    saveDemoOpsState(state);
+    return;
+  }
+  try {
+    const { error } = await ctx.supabase.from('employee_leave_balances').upsert(upserts, { onConflict: 'id' });
+    if (error) {
+      const noIdUpserts = upserts.map(({ id: _omit, ...rest }) => rest);
+      await ctx.supabase.from('employee_leave_balances').upsert(noIdUpserts, { onConflict: 'employee_no,period_label' });
+    }
+  } catch {
+    try {
+      const noIdUpserts = upserts.map(({ id: _omit, ...rest }) => rest);
+      await ctx.supabase.from('employee_leave_balances').upsert(noIdUpserts, { onConflict: 'employee_no,period_label' });
+    } catch {}
+  }
+}
+
+export { DEFAULT_OPS_SETTINGS, DEFAULT_WEEKDAY_OVERTIME_TARIFF, DEFAULT_HOLIDAY_OVERTIME_TARIFF, STAFF_ATTENDANCE_CODE_ORDER, DEFAULT_STAFF_CODEBOOK, consolidateCrossSourceEvents };

@@ -1,0 +1,210 @@
+<!-- 1. LETAKKAN TOMBOL NOTIFIKASI INI DI DALAM <div class="topbar-date-tools"> TEPAT SEBELAH #cutiReminderButton -->
+<button type="button" id="hrgaSyncNotifBtn" class="cuti-reminder-button" aria-label="Notifikasi Sinkronisasi HR&amp;GA Workspace" title="Notifikasi Sinkronisasi HR&amp;GA Workspace" onclick="openHrgaSyncModal_()" style="display:none;">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9H3m9 9a9 9 0 0 1-9-9m9 9c1.66 0 3-4.03 3-9s-1.34-9-3-9m0 18c-1.66 0-3-4.03-3-9s1.34-9 3-9"/></svg>
+  <span id="hrgaSyncNotifBadge" class="cuti-reminder-badge" hidden>0</span>
+</button>
+
+<!-- 2. LETAKKAN MODAL + CSS + SCRIPT INI SEBELUM </body> DI Index.html -->
+<style>
+  .hrga-sync-backdrop {
+    position: fixed; inset: 0; z-index: 9999; background: rgba(15, 23, 42, 0.55);
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .hrga-sync-backdrop.is-open { display: flex; }
+  .hrga-sync-card {
+    width: min(980px, 100%); max-height: 90vh; overflow: hidden; display: flex; flex-direction: column;
+    background: #fff; border-radius: 12px; border: 1px solid #e2e8f0; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+  }
+  .hrga-sync-head {
+    display: flex; align-items: center; justify-content: space-between; padding: 14px 18px;
+    border-bottom: 1px solid #e2e8f0; background: #f8fafc;
+  }
+  .hrga-sync-head h3 { margin: 0; font-size: 16px; color: #0f172a; }
+  .hrga-sync-body { padding: 16px 18px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; }
+  .hrga-batch-card { border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; background: #fff; }
+  .hrga-batch-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 14px; background: #f1f5f9; border-bottom: 1px solid #e2e8f0; font-size: 12.5px;
+  }
+  .hrga-diff-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .hrga-diff-table th { text-align: left; padding: 7px 10px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; color: #475569; font-size: 11px; }
+  .hrga-diff-table td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+  .hrga-diff-table tr:last-child td { border-bottom: 0; }
+  .hrga-val-old { color: #b45309; }
+  .hrga-val-new { color: #047857; font-weight: 600; }
+  .hrga-batch-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; background: #f8fafc; border-top: 1px solid #e2e8f0; }
+  .hrga-btn { padding: 7px 14px; border-radius: 7px; border: 1px solid #cbd5e1; background: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .hrga-btn-primary { background: #0f766e; border-color: #0f766e; color: #fff; }
+  .hrga-btn-danger { background: #fff; border-color: #fecaca; color: #b91c1c; }
+</style>
+
+<div id="hrgaSyncModal" class="hrga-sync-backdrop" role="dialog" aria-modal="true" aria-labelledby="hrgaSyncModalTitle">
+  <div class="hrga-sync-card">
+    <div class="hrga-sync-head">
+      <div>
+        <strong id="hrgaSyncModalTitle">Persetujuan Perubahan dari HR&amp;GA Workspace</strong>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" class="hrga-btn" onclick="refreshHrgaSyncNotifications_(true)">Refresh</button>
+        <button type="button" class="hrga-btn" onclick="closeHrgaSyncModal_()">Tutup</button>
+      </div>
+    </div>
+    <div id="hrgaSyncModalBody" class="hrga-sync-body"></div>
+  </div>
+</div>
+
+<script>
+  let hrgaPendingBatches_ = [];
+  let hrgaLiveByNik_ = {};
+  let hrgaSyncPollTimer_ = null;
+
+  function canReviewHrgaSync_() {
+    const role = String((typeof currentUser !== 'undefined' && currentUser && currentUser.role) || '').toUpperCase();
+    return Boolean(typeof token !== 'undefined' && token && (role === 'ADMIN' || role === 'HR'));
+  }
+
+  function escHrga_(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function initHrgaSyncNotifier_() {
+    const btn = document.getElementById('hrgaSyncNotifBtn');
+    if (!btn) return;
+    btn.style.display = canReviewHrgaSync_() ? 'inline-flex' : 'none';
+    if (!canReviewHrgaSync_()) return;
+    refreshHrgaSyncNotifications_(false);
+    if (hrgaSyncPollTimer_) clearInterval(hrgaSyncPollTimer_);
+    hrgaSyncPollTimer_ = setInterval(function() {
+      refreshHrgaSyncNotifications_(false);
+    }, 60000);
+  }
+
+  function refreshHrgaSyncNotifications_(renderModalIfOpen) {
+    if (!canReviewHrgaSync_()) return;
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (!res || res.success === false) return;
+        hrgaPendingBatches_ = Array.isArray(res.batches) ? res.batches : [];
+        hrgaLiveByNik_ = res.liveByNik || {};
+        const badge = document.getElementById('hrgaSyncNotifBadge');
+        if (badge) {
+          badge.textContent = String(hrgaPendingBatches_.length);
+          badge.hidden = hrgaPendingBatches_.length === 0;
+        }
+        const modal = document.getElementById('hrgaSyncModal');
+        if (renderModalIfOpen || (modal && modal.classList.contains('is-open'))) {
+          renderHrgaSyncModalBody_();
+        }
+      })
+      .getPendingHrmsSyncQueue(token);
+  }
+
+  function openHrgaSyncModal_() {
+    const modal = document.getElementById('hrgaSyncModal');
+    if (!modal) return;
+    modal.classList.add('is-open');
+    document.getElementById('hrgaSyncModalBody').innerHTML = '<div>Memuat daftar perbedaan...</div>';
+    refreshHrgaSyncNotifications_(true);
+  }
+
+  function closeHrgaSyncModal_() {
+    const modal = document.getElementById('hrgaSyncModal');
+    if (modal) modal.classList.remove('is-open');
+  }
+
+  function renderHrgaSyncModalBody_() {
+    const body = document.getElementById('hrgaSyncModalBody');
+    if (!body) return;
+    if (!hrgaPendingBatches_.length) {
+      body.innerHTML = '<div style="padding:18px;color:#475569;text-align:center;">Tidak ada usulan perubahan yang menunggu persetujuan.</div>';
+      return;
+    }
+
+    body.innerHTML = hrgaPendingBatches_.map(function(batch) {
+      const itemsHtml = (batch.items || []).map(function(item, idx) {
+        if (item.action === 'add') {
+          return '<tr>' +
+            '<td><input type="checkbox" checked data-hrga-item="' + escHrga_(batch.batchId) + ':' + idx + '"></td>' +
+            '<td><b>' + escHrga_(item.nama) + '</b><br><small>NIK ' + escHrga_(item.nik) + ' (Karyawan Baru)</small></td>' +
+            '<td><em>Belum ada di HRMS</em></td>' +
+            '<td class="hrga-val-new">' + escHrga_((item.proposedRow && item.proposedRow.JABATAN) || '') + ' · ' + escHrga_((item.proposedRow && item.proposedRow.DEPARTEMENT) || '') + ' · ' + escHrga_((item.proposedRow && item.proposedRow.PERUSAHAAN) || '') + '</td>' +
+          '</tr>';
+        }
+        const changesHtml = (item.changes || []).map(function(ch) {
+          return '<div style="margin-bottom:4px;">' +
+            '<label style="display:flex;gap:6px;align-items:flex-start;cursor:pointer;">' +
+            '<input type="checkbox" checked data-hrga-field="' + escHrga_(batch.batchId) + ':' + idx + '" value="' + escHrga_(ch.header) + '">' +
+            '<span><b>' + escHrga_(ch.header) + '</b>: <span class="hrga-val-old">' + escHrga_(ch.from || '—') + '</span> &rarr; <span class="hrga-val-new">' + escHrga_(ch.to || '—') + '</span></span>' +
+            '</label></div>';
+        }).join('');
+        return '<tr>' +
+          '<td><input type="checkbox" checked data-hrga-item="' + escHrga_(batch.batchId) + ':' + idx + '"></td>' +
+          '<td><b>' + escHrga_(item.nama) + '</b><br><small>NIK ' + escHrga_(item.nik) + '</small></td>' +
+          '<td colspan="2">' + changesHtml + '</td>' +
+        '</tr>';
+      }).join('');
+
+      return '<div class="hrga-batch-card">' +
+        '<div class="hrga-batch-head">' +
+          '<div><b>' + escHrga_(batch.batchId) + '</b> · Pengirim: ' + escHrga_(batch.submittedBy) + '</div>' +
+          '<div>' + escHrga_(batch.itemCount) + ' karyawan</div>' +
+        '</div>' +
+        '<table class="hrga-diff-table">' +
+          '<thead><tr><th style="width:32px;">OK</th><th>KARYAWAN</th><th>NILAI HRMS SAAT INI</th><th>USULAN HR&amp;GA WORKSPACE</th></tr></thead>' +
+          '<tbody>' + itemsHtml + '</tbody>' +
+        '</table>' +
+        '<div class="hrga-batch-actions">' +
+          '<button type="button" class="hrga-btn hrga-btn-danger" onclick="handleHrgaRejectBatch_(\'' + escHrga_(batch.batchId) + '\', this)">Tolak Batch</button>' +
+          '<button type="button" class="hrga-btn hrga-btn-primary" onclick="handleHrgaApproveBatch_(\'' + escHrga_(batch.batchId) + '\', this)">Setujui &amp; Terapkan</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function handleHrgaApproveBatch_(batchId, btn) {
+    const batch = hrgaPendingBatches_.find(function(b) { return b.batchId === batchId; });
+    if (!batch) return;
+    const decisions = {};
+    (batch.items || []).forEach(function(item, idx) {
+      const itemCb = document.querySelector('[data-hrga-item="' + batchId + ':' + idx + '"]');
+      const approved = Boolean(itemCb && itemCb.checked);
+      const checkedFields = Array.from(document.querySelectorAll('[data-hrga-field="' + batchId + ':' + idx + '"]:checked'))
+        .map(function(el) { return el.value; });
+      decisions[String(idx)] = {
+        approved: approved && (item.action === 'add' || checkedFields.length > 0),
+        headers: checkedFields
+      };
+    });
+
+    if (btn) { btn.disabled = true; btn.textContent = 'Menerapkan...'; }
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (typeof showAlert === 'function') showAlert((res && res.message) || 'Selesai', !(res && res.success));
+        if (typeof loadEmployees === 'function') loadEmployees(true);
+        refreshHrgaSyncNotifications_(true);
+      })
+      .withFailureHandler(function(err) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Setujui & Terapkan'; }
+        if (typeof showAlert === 'function') showAlert((err && err.message) || 'Gagal menyetujui batch.', true);
+      })
+      .approveHrmsSyncBatch(token, batchId, decisions);
+  }
+
+  function handleHrgaRejectBatch_(batchId, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = 'Menolak...'; }
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (typeof showAlert === 'function') showAlert((res && res.message) || 'Batch ditolak.');
+        refreshHrgaSyncNotifications_(true);
+      })
+      .withFailureHandler(function(err) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Tolak Batch'; }
+        if (typeof showAlert === 'function') showAlert((err && err.message) || 'Gagal menolak batch.', true);
+      })
+      .rejectHrmsSyncBatch(token, batchId, 'Ditolak dari notifikasi HRMS');
+  }
+</script>
