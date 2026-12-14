@@ -1123,5 +1123,25 @@
 - [x] **Sub-Segment 2.0 (Audit Ketergantungan Lintas Domain & Kontrak Ekspor Publik)**:
   - Memverifikasi 34 ekspor publik `assets/js/ops-views.js` serta titik panggil sinkron (`chunkPunchesByEmpDate`, `invalidateOpsStateCache`, `saveDemoOpsState`, `preloadOpsState`, `evaluateStaffArrivalStatus`) vs async view renderers, serta pemetaan dependensi `common.js`, `server.js`, `scripts/stamp-version.mjs`, `sw.js`, dan portal kandidat (`apply`, `form`, `disc`).
   - Memverifikasi batas fungsi domain di `assets/js/ops-views.js` (`ops-core.js`, `ops-att-views.js`, `ops-staff-views.js`, `ops-driver-views.js`, `ops-stationery-views.js`, `ops-settings-views.js`) dan `assets/js/admin.js` (`admin-contract-settings.js`, `admin-system-import.js`, `admin-recruitment-settings.js`).
-- [ ] **Sub-Segment 2.1 (Rencana & Eksekusi Pemecahan `assets/js/ops-views.js` → `assets/js/views/ops-*.js`)**:
-  - **Plan**: Memeriksa konsistensi field `list_ops_domain_bundle('attendance_upload')` (`rawEventCount`, `readyEventCount`), memindahkan seluruh renderer domain Ops ke 5 modul terpisah (`ops-att-views.js`, `ops-staff-views.js`, `ops-driver-views.js`, `ops-stationery-views.js`, `ops-settings-views.js`) dengan path relatif yang akurat (`../../../` untuk `callHrmsLeavePullEndpoint`, `../admin-modals.js`), lalu mengubah `ops-views.js` menjadi fasad lazy-loading tipis (<6 KB) dengan 100% paritas 34 ekspor publik + `safeRpcCall` / `Promise.resolve` pada semua rantai query Supabase.
+- [x] **Sub-Segment 2.1 (Pemecahan `assets/js/ops-views.js` → `assets/js/views/ops-*.js`)**:
+  - Memindahkan seluruh renderer domain Ops ke 6 modul terpisah (`ops-core.js`, `ops-att-views.js`, `ops-staff-views.js`, `ops-driver-views.js`, `ops-stationery-views.js`, `ops-settings-views.js`) dengan path relatif yang akurat serta menyusutkan `assets/js/ops-views.js` menjadi fasad lazy-loading tipis (< 5 KB) yang mempertahankan seluruh 34 ekspor publik dan `safeRpcCall` / `Promise.resolve` di semua rantai query Supabase.
+- [x] **Sub-Segment 2.2 (Pemecahan `assets/js/admin.js` → `assets/js/views/admin-*.js`)**:
+  - Mengekstrak `admin-contract-settings.js`, `admin-system-import.js`, `admin-recruit-vacancies.js`, dan `admin-recruitment-settings.js` ke `assets/js/views/` dengan lazy import + smart route prewarm.
+
+### Segment 3: Kinerja Runtime Frontend, Selective Invalidation & Staff Report Format (`OFF` + `UM + Ex`)
+- [x] **Sub-Segment 3.1 (Konsumsi Payload `v25`, Slim Domains, & Eliminasi Waterfall)**:
+  - Menerapkan `hydrateStaffComputedRpcPayload()` & `hydrateStaffMealRpcPayload()` di `ops-core.js`, memakai domain ringan `'attendance_upload'` & `'driver_schedule'`, menyetrip `_source`/`sourceRows` + menghapus triple waterfall pasca-upload di `ops-att-views.js`, menjaga cache `'manage'` pada edit tunggal + surgical DOM update di `ops-staff-views.js`, memoisasi tab Driver & ATK (`#ops-atk-tab-body`), serta mengoptimalkan `applyActiveTableFilters` (`hasEverFiltered`) di `assets/js/common.js`.
+  - Mengganti panggilan `invalidateDataCache()` di `admin.js` menjadi `refreshWorkspaceSlices([...])` selektif (hanya menyisakan `invalidateDataCache()` pada reset hard cache & logout).
+- [x] **Sub-Segment 3.2 (Pemulihan Stabilo Kuning `OFF`/Minggu/Hari Besar & Format Ringkas `UM` / `UM + Ex 1` / `UM + Ex 2`)**:
+  - Memulihkan stabilo kuning (`.stf-col-sun` / `.stf-print-sun`) di **Staff Report** (Absensi & Uang Makan, layar maupun cetak) untuk hari Minggu, Hari Besar, dan kolom/sel `OFF`.
+  - Menerapkan format ringkas **`UM`**, **`UM + Ex 1`**, **`UM + Ex 2`** (`formatStaffMealCellBadge`) dan menekan tunjangan uang makan + ekstra meal pada hari Minggu/Hari Besar (`OFF` / piket) tanpa teks panduan berlebih (UI Clean).
+
+### Segment 4: PWA Rekursif & Build Assets (`stamp-version.mjs`, `server.js`, `sw.js`, `package.json`)
+- [x] **Sub-Segment 4.1**: Memperbarui `scripts/stamp-version.mjs` dan `server.js` agar memindai `assets/js/**` & `assets/css/**` secara rekursif (termasuk `assets/js/views/*.js`), menjaga pengecekan versi portal kandidat (`apply/index.html`, `assets/js/apply-stage1.js`, `form/index.html`, `reholz/form/index.html`, `disc.js`) tetap non-blocking (`void ...`), dan memperbarui `package.json` (`"build"` & `"lint"`) agar memvalidasi `assets/js/views/*.js`.
+
+### Segment 5: Tests & Verifikasi Akhir
+- [x] **Sub-Segment 5.1 (Pembaruan Suite Test)**:
+  - Memperbarui source-reading assertions di `tests/perf-arch.test.mjs`, `tests/ops-logic.test.mjs`, dan `tests/logic.test.mjs` agar membaca bundel `assets/js/views/*.js` bersama fasad `ops-views.js` / `admin.js`, menyelaraskan `leavePageSize` & `refreshWorkspaceSlices`, serta menguji penuh Phase 30 (`76/76` pass di `ops-logic.test.mjs` + `perf-arch.test.mjs`; `60/66` pass di `logic.test.mjs` dengan 6 sisa merupakan fixture lokal `.xlsx`/`.sql` ter-gitignore).
+- [x] **Sub-Segment 5.2 (Stamping, Audit Secret, Build, Lint & Live Server)**:
+  - `node scripts/stamp-version.mjs` 2× idempoten, `npm run lint`, `npm run build`, audit 0 kebocoran secret, `compile_applet` + `lint_applet`, restart dev server, dan verifikasi live HTTP port 3000 (`200 OK`).
+

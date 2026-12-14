@@ -15,8 +15,32 @@ import {
   DEFAULT_STAFF_REPORT_TOTAL_COLUMNS,
   DEFAULT_STAFF_CODEBOOK,
   normalizeOpsSettings,
-  calculateEkstraMeal
+  calculateEkstraMeal,
+  calculateEkstraMealUnits,
+  formatStaffMealCellBadge
 } from '../assets/js/ops-settings-logic.js';
+
+function readOpsBundleText() {
+  return [
+    'assets/js/views/ops-att-views.js',
+    'assets/js/views/ops-staff-views.js',
+    'assets/js/views/ops-driver-views.js',
+    'assets/js/views/ops-stationery-views.js',
+    'assets/js/views/ops-settings-views.js',
+    'assets/js/views/ops-core.js',
+    'assets/js/ops-views.js'
+  ].map(rel => fs.readFileSync(rel, 'utf8')).join('\n');
+}
+
+function readAdminBundleText() {
+  return [
+    'assets/js/admin.js',
+    'assets/js/views/admin-contract-settings.js',
+    'assets/js/views/admin-system-import.js',
+    'assets/js/views/admin-recruit-vacancies.js',
+    'assets/js/views/admin-recruitment-settings.js'
+  ].map(rel => fs.readFileSync(rel, 'utf8')).join('\n');
+}
 import {
   SEED_STATIONERY_ITEMS,
   SEED_STATIONERY_MOVEMENTS,
@@ -1338,7 +1362,7 @@ test('PR Frequency uses global Rank (favRank) rather than deficit urgency Priori
   assert.equal(topUsageRow.frequency, 'Very Fast Moving');
 
   // Verify Dashboard removes Needs Attention panel while restoring crisp light workspace and keeping Dashboard hero/cards non-bright with eye-catching attention indicators
-  const adminText = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const adminText = readAdminBundleText();
   assert.ok(!adminText.includes('dashboard-attention-panel'), 'Needs Attention panel must be removed from Dashboard');
   assert.ok(!adminText.includes('Needs Attention'), 'Needs Attention heading must be removed from Dashboard');
 
@@ -1348,7 +1372,7 @@ test('PR Frequency uses global Rank (favRank) rather than deficit urgency Priori
   assert.ok(cssText.includes('.icon-btn.print-doc-btn-lit'), 'Application Print buttons must include illuminated styling');
 
   // Verify Plan PR UI has only 3 streamlined controls, Current Stock after Nama Item, and 2-column signatures
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
   assert.ok(opsViewsText.includes('atk-pr-controls-grid'), 'Plan PR must use compact 3-control grid');
   assert.ok(!opsViewsText.includes('id="pr-prep-name"'), 'Signatory configuration must live in System Settings, not inside Plan PR');
   assert.ok(!opsViewsText.includes('id="pr-draft-code"'), 'Draft config inputs must not clutter Plan PR workspace');
@@ -1362,7 +1386,7 @@ test('PR Frequency uses global Rank (favRank) rather than deficit urgency Priori
 });
 
 test('Dashboard renders 6 module boxes and supports Lead Register & Invited Edit/Delete plus lit Application Print buttons', async () => {
-  const adminText = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const adminText = readAdminBundleText();
   assert.ok(adminText.includes('dash_recruitment_grads_1795673203042.jpg'));
   assert.ok(adminText.includes('dash_pkwt_contracts_1795673205288.jpg'));
   assert.ok(adminText.includes('dash_staff_bright_1795673204438.jpg'));
@@ -1468,8 +1492,8 @@ test('Driver schedule import parser & department-separated meal report + print-o
   );
 
   // Check UI separation: screen renders stf-meal-dept-card without global screen table; Global is print-only
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
-  const adminJsText = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
+  const adminJsText = readAdminBundleText();
   const indexHtmlText = fs.readFileSync('index.html', 'utf8');
   assert.ok(opsViewsText.includes('stf-meal-dept-card'), 'Meal screen view must separate tables by department');
   assert.ok(opsViewsText.includes('ops-srep-print-global'), 'Global meal report must be available via Print Global action');
@@ -1680,7 +1704,7 @@ test('Lead Register Q&A helper extracts dynamic questions & answers and wires St
   assert.equal(scoreSummary?.totalScore, 40);
   assert.equal(scoreSummary?.recommended, true);
 
-  const adminText = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const adminText = readAdminBundleText();
   const modalsText = fs.readFileSync('assets/js/admin-modals.js', 'utf8');
   assert.ok(adminText.includes('data-stage1-row='), 'Stage 1 rows must expose data-stage1-row for click-to-inspect');
   assert.ok(adminText.includes('openStage1LeadDetailModal'), 'Stage 1 row click must open Lead Q&A detail modal');
@@ -1708,7 +1732,7 @@ test('Dynamic current-date defaults & clean UI/meal printout across reports and 
   assert.ok(!mealHtml.includes('CAKUPAN :'), 'Global meal print header must omit CAKUPAN line');
   assert.ok(!mealHtml.includes('TARIF :'), 'Global meal print header must omit TARIF guide line');
 
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
   const driverReportsText = fs.readFileSync('assets/js/driver-reports.js', 'utf8');
   assert.ok(!driverReportsText.includes("'2026-11'"), 'driver-reports.js must not hardcode 2026-11 default month');
   assert.ok(!opsViewsText.includes("'2026-11-06'"), 'ops-views.js must not hardcode 2026-11-06 default anchor date');
@@ -1759,7 +1783,7 @@ test('Stock movement universal search, Root Admin edit integrity, and Report ATK
   }), /menjadi minus/i);
 
   // Root Admin gating check for Unpost & draft edit in ops-views.js
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
   assert.ok(opsViewsText.includes('isRootAdmin') && opsViewsText.includes('ops-atk-order-unpost'), 'Stock movement Unpost must be gated by Root Admin');
   assert.ok(opsViewsText.includes('ops-atk-order-edit'), 'Stock movement draft Edit must be rendered');
   assert.ok(opsViewsText.includes('ops-atk-mv-search'), 'Stock movement view must render universal search input');
@@ -1953,7 +1977,7 @@ test('Report ATK frequency sort, All Rows defaults, Purchase Plan/PR exact colum
   assert.deepEqual(sorted.map(r => r.id), ['e', 'c', 'b', 'd', 'a']);
   assert.deepEqual(sorted.map(r => r.no), [1, 2, 3, 4, 5]);
 
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
   assert.ok(opsViewsText.includes("host.dataset.atkPageSize || 'all'"), 'Report ATK Periodik must default to All Rows');
   assert.ok(opsViewsText.includes("host.dataset.atkFavTopN || 'all'"), 'Barang Terfavorit must default to All Rows');
   assert.ok(opsViewsText.includes("host.dataset.atkPlanTopN || 'all'"), 'Purchase Plan Suggestion must default to All Rows');
@@ -2050,7 +2074,7 @@ test('Leads Map kecamatan coordinates cover all 154 catalog districts and lay ou
 
 test('Merged Settings & Lead Map UI wiring contracts hold across index.html, admin.js, and server.js', () => {
   const indexHtml = fs.readFileSync('index.html', 'utf8');
-  const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const adminJs = readAdminBundleText();
   const serverJs = fs.readFileSync('server.js', 'utf8');
 
   // 1. Sidebar removes duplicate Recruitment >> Settings and defers Leaflet CSS to Leads Map load
@@ -2163,7 +2187,7 @@ test('Permanent office map pins (Pasuruan & Surabaya), comma/dot coords, named c
   );
 
   // 5. Wiring checks in admin.js
-  const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const adminJs = readAdminBundleText();
   assert.ok(adminJs.includes("id: 'map-pins'") && adminJs.includes('renderRecruitMapPinsTab'));
   assert.ok(adminJs.includes('leads_map_permanent_pins'));
   assert.ok(adminJs.includes('lead-office-pin') && adminJs.includes('lead-pin-named'));
@@ -2244,7 +2268,7 @@ test('Leads Map uses strictly 2 unambiguous statuses (Qualified & Below Min) mat
   assert.equal(ds.districtClusters[0].qualifiedCount, 2);
 
   // 5. UI contract in admin.js: map filter & legend only have Qualified and Below Min; popup uses pinTone
-  const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const adminJs = readAdminBundleText();
   const mapCardSlice = adminJs.slice(
     adminJs.indexOf('function renderStage1MapCard('),
     adminJs.indexOf('async function mountStage1LeafletMap(')
@@ -2260,7 +2284,7 @@ test('Leads Map uses strictly 2 unambiguous statuses (Qualified & Below Min) mat
 });
 
 test('Extreme performance optimization: lazy bundles, non-blocking Dashboard, static-host cache guards, and /assets/vendor/ serving', async () => {
-  const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const adminJs = readAdminBundleText();
   const swJs = fs.readFileSync('sw.js', 'utf8');
   const { fetchServerAssetVersion } = await import('../assets/js/cache.js');
 
@@ -2363,7 +2387,7 @@ test('Report ATK dept_out & favorites use content-fit columns and Material Manag
     materialId: 'atk-missing'
   }), /tidak ditemukan/i);
 
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
   const workspaceCss = fs.readFileSync('assets/css/workspace.css', 'utf8');
 
   // Report ATK Tab 2 & Tab 3 use atk-matrix-fit and content-fit classes
@@ -2498,7 +2522,7 @@ test('Stock Movement Order Barang auto-numbering, legacy date/dept normalization
   assert.equal(reversed.draftOrder.order_no, 'OB-20261124-001');
   assert.equal(reversed.draftOrder.lines.length, 2);
 
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
   assert.ok(opsViewsText.includes('<th>Nomor Order Barang</th>'));
   assert.ok(opsViewsText.includes('ops-atk-order-unpost'));
   assert.ok(opsViewsText.includes('ops-atk-order-delete'));
@@ -2588,7 +2612,7 @@ test('Order Barang & Purchase Requisition forbid deleting posted records until R
   assert.equal(afterUnpostDel.drafts.length, 0);
 
   // Verify UI hides delete when posted, gates Unpost to Root Admin, and requires confirmation for PR draft delete
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
   const orderRowSlice = opsViewsText.slice(
     opsViewsText.indexOf('const renderOrderRowHtml = ord =>'),
     opsViewsText.indexOf('const renderLineRowHtml = ln =>')
@@ -2616,7 +2640,7 @@ test('Order Barang & Purchase Requisition forbid deleting posted records until R
 
 test('Report ATK compact Nama Item width, uniform Report 2 & 3 dept column width, grid borders, and Stock Movement Rincian Barang card', () => {
   const workspaceCss = fs.readFileSync('assets/css/workspace.css', 'utf8');
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
 
   // 1. Report Stock Periodik & Purchase Plan Suggestion use atk-compact-wrap + bounded Nama Item + grid borders
   assert.ok(workspaceCss.includes('.ops-stack .atk-compact-wrap'));
@@ -2751,7 +2775,7 @@ test('Report ATK compact Nama Item width, uniform Report 2 & 3 dept column width
 });
 
 test('Purchase Plan Suggestion 2-card switcher, Purchase Requisition Posting PR, snapshot trail, and Root Admin Unpost workflow', () => {
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
   const planSlice = opsViewsText.slice(
     opsViewsText.indexOf('export async function renderStationeryReportsView'),
     opsViewsText.indexOf('export async function renderStationeryMaterialsView')
@@ -2983,14 +3007,16 @@ test('buildLeadRegisterQaItems produces identical output with precomputed scorin
 });
 
 test('Report ATK and Purchase Plan Suggestion gate heavy plan computations on inactive tabs', () => {
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
 
   const stockViewSlice = opsViewsText.slice(
     opsViewsText.indexOf('export async function renderStationeryStockView'),
     opsViewsText.indexOf('function formatIndoLongDate')
   );
   assert.ok(
-    stockViewSlice.includes("if (activeTab === 'periodik') {\n    const planForStock = buildPurchasePlanSuggestions("),
+    stockViewSlice.includes("if (activeTab === 'periodik') {") &&
+    stockViewSlice.includes('getStationeryPlanMemoized(') &&
+    stockViewSlice.includes('buildPurchasePlanSuggestions'),
     'renderStationeryStockView must only run buildPurchasePlanSuggestions on the periodik tab'
   );
 
@@ -3000,7 +3026,8 @@ test('Report ATK and Purchase Plan Suggestion gate heavy plan computations on in
   );
   assert.ok(
     planSlice.includes('const getPlanLazy = () => {') &&
-    planSlice.includes('_lazyPlan = buildPurchasePlanSuggestions(') &&
+    planSlice.includes('_lazyPlan = getStationeryPlanMemoized(') &&
+    planSlice.includes('buildPurchasePlanSuggestions') &&
     planSlice.includes("const plan = (mode === 'requisition' || activeCard === 'suggestion') ? getPlanLazy() : null;"),
     'renderStationeryReportsView must compute Purchase Plan Suggestions lazily only for suggestion or requisition mode'
   );
@@ -3024,13 +3051,13 @@ test('Phase 15: Operational date parsers handle external text/serials and format
   const planWin = computeNextPurchasePlanWindow('1w', '2026-12-08');
   assert.match(planWin.dateRangeLabel, /^\d{2}-\d{2}-\d{4} s\/d \d{2}-\d{2}-\d{4} \(/);
 
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
   assert.ok(opsViewsText.includes('formatDmyDash'));
   assert.ok(opsViewsText.includes('function formatIndoLongDate'), 'Keep formatIndoLongDate test-slice anchor intact');
 });
 
 test('PR Print Page 1 uses 5 columns without Current Stock, exports XLSX, and makes Menyetujui signature configurable', () => {
-  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsText = readOpsBundleText();
   const printPrSlice = opsViewsText.slice(
     opsViewsText.indexOf('function buildPurchaseRequisitionPrintPagesHtml'),
     opsViewsText.indexOf('export async function renderStationeryReportsView')
@@ -3309,7 +3336,7 @@ test('Phase 18.3: Fixed-column 2-table-per-dept Print/PDF (including 1-row depts
   assert.ok(driverReportsJs.includes('table-layout: fixed;'));
 
   // On-screen Uang Makan table in ops-views.js is restored to normal 1-column .stf-meal-table without middot clutter
-  const opsViewsJs = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsJs = readOpsBundleText();
   assert.ok(opsViewsJs.includes('class="stf-meal-table"'));
   assert.ok(!opsViewsJs.includes('stf-meal-split-grid'), 'On-screen table must remain 1-column normal layout');
   assert.ok(!opsViewsJs.includes('stf-meal-table-compact'), 'On-screen table must remain normal readable size');
@@ -3402,7 +3429,7 @@ test('Phase 19: Fixed on-screen meal table sizing, incomplete-pair meal forfeit 
   assert.equal(normalizeOpsSettings({}).attendance.mealRequireCheckout, true);
 
   // 2. Consistent on-screen meal table sizing (not print PDF) & CSS contracts
-  const opsViewsJs = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsJs = readOpsBundleText();
   const workspaceCss = fs.readFileSync('assets/css/workspace.css', 'utf8');
   const driverReportsJs = fs.readFileSync('assets/js/driver-reports.js', 'utf8');
   assert.ok(opsViewsJs.includes('class="stf-meal-table"'));
@@ -3591,7 +3618,7 @@ test('Phase 20: Reholz vs Mitra meal dept separation & titles, Staff Attendance 
   assert.equal(depts[2].rows[0].employee_no, 'ST 250101');
   assert.equal(depts[3].rows[0].employee_no, 'ST 000001');
 
-  const opsViewsJs = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsJs = readOpsBundleText();
   assert.ok(opsViewsJs.includes('<h3>${esc(dept.department)}</h3>'), 'On-screen department header must omit DEPARTEMEN: prefix');
   assert.ok(!opsViewsJs.includes('<h3>DEPARTEMEN: ${esc(dept.department)}</h3>'));
 
@@ -3695,12 +3722,12 @@ test('Phase 21: Attendance batch check constraint + pure column auto-detect, ali
   ];
   assert.equal(detectAttendanceWorkbookSource([{ name: 'Laporan Absensi', aoa: unknownAoa }]), null);
 
-  const opsViewsJs = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsJs = readOpsBundleText();
   assert.ok(opsViewsJs.includes('Auto-Detect Kolom File'));
   assert.ok(!opsViewsJs.includes("sourceType = detected?.sourceType || 'mitra_transaksi'"), 'Must never silently fall back to mitra_transaksi when columns are unrecognized');
 
   // 3. Dashboard consistency contracts across admin.js + ops-views.js + Dec 6–10 cutoff boundary ('2027-01')
-  const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const adminJs = readAdminBundleText();
   assert.ok(adminJs.includes('bundle.recruitmentAttentionCount'));
   assert.ok(adminJs.includes('SIKUS'));
   assert.ok(opsViewsJs.includes('getStaffPayrollPeriodKeyForDate(staffFocusDate, state.settings)'));
@@ -3841,7 +3868,7 @@ test('Phase 22: Reholz code mapping + Ket=Ontime protection, >1000-row upload de
   assert.equal(formatTime24Typing('17:4'), '17:4');
 
   // 5. Staff Attendance UI & Upload Spinner / RPC contracts in ops-views.js & workspace.css
-  const opsViewsJs = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsJs = readOpsBundleText();
   const workspaceCss = fs.readFileSync('assets/css/workspace.css', 'utf8');
   assert.ok(!opsViewsJs.includes('id="ops-staff-period"'), 'Periode month selector must be removed from Staff Attendance Management');
   assert.ok(!opsViewsJs.includes('id="ops-staff-period-prev"'), 'Periode < Prev button must be removed');
@@ -4201,7 +4228,7 @@ test('Staff attendance and Uang Makan formulas completely exclude inactive emplo
   assert.equal(mealRes.grandTotalEkstraMealAmount, 0);
   assert.equal(mealRes.grandTotalCombinedAmount, 10000);
 
-  const opsViewsJs = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsViewsJs = readOpsBundleText();
   assert.ok(opsViewsJs.includes('if (!isEmployeeActive(e)) return false;'));
   assert.ok(opsViewsJs.includes('activeMealNiks'));
 });
@@ -4604,6 +4631,71 @@ test('Phase 28: OFF (Off / Hari Libur) vs L (Diliburkan) precision across codebo
   assert.equal(mRow.days.find(d => d.work_date === '2026-12-08').attCode, 'L');
   assert.equal(mRow.days.find(d => d.work_date === '2026-12-09').attCode, 'OFF');
 });
+
+test('Staff Report compact UM/Ex format, no UM/Ex on Sunday/Holiday piket, and yellow highlight CSS + HTML contracts', () => {
+  // 1. Compact meal cell badge formatting
+  assert.equal(formatStaffMealCellBadge({ eligible: true, amount: 10000, overtimeHours: 0, ekstraMealAmount: 0, check_in: '07:11:00', check_out: '17:00:00' }, DEFAULT_OPS_SETTINGS), 'UM');
+  assert.equal(formatStaffMealCellBadge({ eligible: true, amount: 10000, overtimeHours: 2, ekstraMealAmount: 6000, check_in: '07:11:00', check_out: '19:00:00' }, DEFAULT_OPS_SETTINGS), 'UM + Ex 1');
+  assert.equal(formatStaffMealCellBadge({ eligible: true, amount: 10000, overtimeHours: 4, ekstraMealAmount: 14000, check_in: '07:11:00', check_out: '21:00:00' }, DEFAULT_OPS_SETTINGS), 'UM + Ex 2');
+  assert.equal(formatStaffMealCellBadge({ eligible: true, amount: 7500, overtimeHours: 0, ekstraMealAmount: 0, check_in: '07:14:00', check_out: '15:02:00' }, DEFAULT_OPS_SETTINGS), 'UM');
+  assert.equal(formatStaffMealCellBadge({ eligible: false, isOffDay: true, attCode: 'OFF', check_in: '08:00:00', check_out: '17:00:00', ekstraMealAmount: 6000 }, DEFAULT_OPS_SETTINGS), 'OFF');
+  assert.equal(calculateEkstraMealUnits({ isSunday: true, ekstraMealAmount: 6000, overtimeHours: 2 }, DEFAULT_OPS_SETTINGS), 0);
+
+  // 2. Sunday & Public Holiday piket punches receive ZERO meal/ekstra meal in processStaffMealAllowanceReport
+  const staff = { id: 'e-piket', employee_no: 'ST 7701', full_name: 'STAFF PIKET', department: 'PRODUKSI', home_base: 'PASURUAN', company_entity: 'MITRA', employment_status: 'TETAP' };
+  const mealRep = processStaffMealAllowanceReport({
+    anchorDateIso: '2026-12-07', // Fri Dec 4 .. Thu Dec 10 (Sun = Dec 6, Holiday = Dec 8)
+    employees: [staff],
+    calendarDays: [{ cal_date: '2026-12-08', day_type: 'HOLIDAY', holiday_name: 'Libur Nasional' }],
+    rawEvents: [
+      { employee_no: 'ST 7701', work_date: '2026-12-04', check_in: '07:11:00', check_out: '19:00:00', source_type: 'laporan_absensi_sync', source_status: 'H' },
+      { employee_no: 'ST 7701', work_date: '2026-12-05', check_in: '07:14:00', check_out: '15:02:00', source_type: 'laporan_absensi_sync', source_status: 'H' },
+      { employee_no: 'ST 7701', work_date: '2026-12-06', check_in: '08:00:00', check_out: '19:00:00', source_type: 'laporan_absensi_sync', source_status: 'H' },
+      { employee_no: 'ST 7701', work_date: '2026-12-07', check_in: '07:11:00', check_out: '21:00:00', source_type: 'laporan_absensi_sync', source_status: 'H' },
+      { employee_no: 'ST 7701', work_date: '2026-12-08', check_in: '08:00:00', check_out: '19:00:00', source_type: 'laporan_absensi_sync', source_status: 'H' }
+    ],
+    settings: {
+      ...DEFAULT_OPS_SETTINGS,
+      attendance: { ...DEFAULT_OPS_SETTINGS.attendance, holidayMealEnabled: true, holidayMealAmount: 15000 }
+    }
+  });
+  const row = mealRep.rows[0];
+  const fri = row.days.find(d => d.work_date === '2026-12-04');
+  const sat = row.days.find(d => d.work_date === '2026-12-05');
+  const sun = row.days.find(d => d.work_date === '2026-12-06');
+  const mon = row.days.find(d => d.work_date === '2026-12-07');
+  const hol = row.days.find(d => d.work_date === '2026-12-08');
+
+  assert.equal(formatStaffMealCellBadge(fri, DEFAULT_OPS_SETTINGS), 'UM + Ex 1');
+  assert.equal(formatStaffMealCellBadge(sat, DEFAULT_OPS_SETTINGS), 'UM');
+  assert.equal(formatStaffMealCellBadge(mon, DEFAULT_OPS_SETTINGS), 'UM + Ex 2');
+  assert.equal(sun.eligible, false);
+  assert.equal(sun.amount, 0);
+  assert.equal(sun.ekstraMealAmount, 0);
+  assert.equal(hol.eligible, false);
+  assert.equal(hol.amount, 0);
+  assert.equal(hol.ekstraMealAmount, 0);
+  assert.equal(mealRep.window.dayMeta.find(m => m.dateStr === '2026-12-08')?.isHoliday, true);
+
+  // 3. Print HTML renders compact UM/Ex badges, yellow stf-print-sun on Sunday & Holiday, and zero raw cell numbers
+  const grouped = groupMealReportByDepartment(mealRep);
+  const printHtml = buildStaffMealGlobalPrintSheetHtml({ mealRep, groupedMeal: grouped, settings: DEFAULT_OPS_SETTINGS });
+  assert.ok(printHtml.includes('UM + Ex 1'));
+  assert.ok(printHtml.includes('UM + Ex 2'));
+  assert.ok(printHtml.includes('<b>UM</b>'));
+  assert.ok(printHtml.includes('<td class="stf-print-sun">OFF</td>'));
+  assert.ok(printHtml.includes('<th class="stf-print-sun">'));
+  assert.ok(!printHtml.includes('Panduan') && !printHtml.includes('Keterangan UM'), 'UI/Print must stay clean without guide clutter');
+
+  // 4. Screen Staff Report view + CSS enforce yellow stabilo precedence & compact badges
+  const staffViewJs = fs.readFileSync('assets/js/views/ops-staff-views.js', 'utf8');
+  const workspaceCss = fs.readFileSync('assets/css/workspace.css', 'utf8');
+  assert.ok(staffViewJs.includes('formatStaffMealCellBadge'));
+  assert.ok(staffViewJs.includes('offColDates'));
+  assert.ok(workspaceCss.includes('.stf-meal-table thead th.stf-col-sun'));
+  assert.ok(workspaceCss.includes('.stf-matrix-table tbody td.stf-col-sun'));
+});
+
 
 
 

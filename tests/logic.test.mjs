@@ -10,6 +10,28 @@ import {
   REHOLZ_MASTER_REVISION
 } from '../assets/js/config.js';
 
+function readOpsBundleText() {
+  return [
+    'assets/js/views/ops-att-views.js',
+    'assets/js/views/ops-staff-views.js',
+    'assets/js/views/ops-driver-views.js',
+    'assets/js/views/ops-stationery-views.js',
+    'assets/js/views/ops-settings-views.js',
+    'assets/js/views/ops-core.js',
+    'assets/js/ops-views.js'
+  ].map(rel => fs.readFileSync(rel, 'utf8')).join('\n');
+}
+
+function readAdminBundleText() {
+  return [
+    'assets/js/admin.js',
+    'assets/js/views/admin-contract-settings.js',
+    'assets/js/views/admin-system-import.js',
+    'assets/js/views/admin-recruit-vacancies.js',
+    'assets/js/views/admin-recruitment-settings.js'
+  ].map(rel => fs.readFileSync(rel, 'utf8')).join('\n');
+}
+
 test('config defines distinct Mitra and ReHolz print masters', () => {
   assert.equal(TEMPLATE_URL, './templates/application-master.html');
   assert.equal(REHOLZ_TEMPLATE_URL, './templates/application-master-reholz.html');
@@ -1273,7 +1295,7 @@ test('parseDiscImportRows, Tracking XLSX export formatters, Recruitment Settings
   assert.ok(applyHtml.includes('Konfirmasi WhatsApp HR'));
   assert.ok(!applyHtml.includes('#016172') && !applyHtml.includes('#FBF9EA'));
 
-  const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const adminJs = readAdminBundleText();
   assert.ok(!adminJs.includes('emsifa.com'), 'Desktop admin must never call emsifa.com');
   assert.ok(adminJs.includes('renderRecruitmentSettings'), 'Desktop admin must include Recruitment Settings');
 
@@ -2517,8 +2539,8 @@ test('All tables default to All Rows across workspace-logic, admin.js, and ops-v
   assert.equal((adminJs.match(/let\s+(?:currentPageSize|invPageSize|trkPageSize|empPageSize|printPageSize)\s*=\s*'all'/g) || []).length, 7);
   assert.ok(!/let\s+(?:currentPageSize|invPageSize|trkPageSize|empPageSize|printPageSize)\s*=\s*\d+/.test(adminJs));
 
-  const opsJs = fs.readFileSync('assets/js/ops-views.js', 'utf8');
-  assert.ok(opsJs.includes("host.dataset.cutiPageSize || 'all'"));
+  const opsJs = readOpsBundleText();
+  assert.ok(opsJs.includes("host.dataset.leavePageSize || 'all'"));
   assert.ok(opsJs.includes("host.dataset.staffPageSize || 'all'"));
   assert.ok(opsJs.includes("host.dataset.atkPageSize || 'all'"));
   assert.ok(opsJs.includes("host.dataset.atkFavTopN || 'all'"));
@@ -2640,7 +2662,7 @@ test('HRMS Connector Settings & zero-prompt Employee Directory sync work with ma
   assert.equal(fullCfg.email, 'hr@mitra.co.id');
   assert.equal(hasCompleteHrmsConnectorConfig(fullCfg), true);
 
-  const opsJs = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const opsJs = readOpsBundleText();
   assert.ok(opsJs.includes('data-tab="hrms"'));
   assert.ok(opsJs.includes('id="set-hrms-url"'));
   assert.ok(opsJs.includes('id="set-hrms-email"'));
@@ -3069,7 +3091,7 @@ test('Phase 15: Tracking & Report count sync, uniform Page 1 widths, POSITION co
   const adminText = fs.readFileSync('assets/js/admin.js', 'utf8');
   assert.ok(adminText.includes('WORKSPACE_CACHE_SCHEMA_REV'));
   assert.ok(adminText.includes('async function fetchAllPagedRows('));
-  assert.ok(adminText.includes('await invalidateDataCache();'));
+  assert.ok(adminText.includes('await refreshWorkspaceSlices(') && !adminText.includes('await invalidateDataCache();'));
   assert.match(adminText, /<td><b>\$\{esc\(r\.name\)\}<\/b><\/td>\s*<td>\$\{esc\(r\.position \|\| '-'\)\}<\/td>/);
   assert.ok(!adminText.slice(adminText.indexOf('function trackingRowHtml'), adminText.indexOf('function renderTrackingView')).includes('r.sub'));
   assert.ok(adminText.includes('<th>POSITION</th><th>SOURCE</th>'));

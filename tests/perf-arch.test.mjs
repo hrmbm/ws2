@@ -11,6 +11,27 @@ function readText(relPath) {
   return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
 }
 
+function readViewsBundle(prefix, mainFile) {
+  const parts = [readText(mainFile)];
+  const viewsDir = path.join(ROOT, 'assets/js/views');
+  if (fs.existsSync(viewsDir)) {
+    for (const name of fs.readdirSync(viewsDir).sort()) {
+      if (name.startsWith(prefix) && name.endsWith('.js')) {
+        parts.push(readText(path.join('assets/js/views', name)));
+      }
+    }
+  }
+  return parts.join('\n');
+}
+
+function readOpsBundleText() {
+  return readViewsBundle('ops-', 'assets/js/ops-views.js');
+}
+
+function readAdminBundleText() {
+  return readViewsBundle('admin-', 'assets/js/admin.js');
+}
+
 function makeMockSupabase({ rpcImpl = null } = {}) {
   const fromCalls = [];
   const rpcCalls = [];
@@ -384,14 +405,14 @@ test('Phase 23: SQL v18 backend attendance engine RPCs, alias table, 5 PM protec
   assert.ok(sqlV18.includes('AND r.is_confirmed = true'), 'v18 ingest RPC must preserve HR confirmed adjustments server-side');
   assert.ok(sqlV18.includes('COALESCE(cd.day_type, \'\')'), 'v18 compute RPC must avoid NULL booleans from LEFT JOIN calendar days');
 
-  const opsViewsJs = readText('assets/js/ops-views.js');
+  const opsViewsJs = readOpsBundleText();
   for (const rpcName of [
     'ingest_attendance_batch_rpc',
     'map_attendance_identity_rpc',
     'get_staff_attendance_computed_rpc',
     'get_staff_meal_report_rpc'
   ]) {
-    assert.ok(opsViewsJs.includes(rpcName), `ops-views.js must wire ${rpcName}`);
+    assert.ok(opsViewsJs.includes(rpcName), `ops-views bundle must wire ${rpcName}`);
   }
 });
 
@@ -405,7 +426,7 @@ test('Phase 24: System Settings danger purge uploaded attendance RPC, password g
   assert.ok(sqlV19.includes('DELETE FROM public.attendance_upload_batches WHERE true;'));
   assert.ok(sqlV19.includes('DELETE FROM public.staff_attendance_reviews WHERE is_confirmed = false;'));
 
-  const opsViewsJs = readText('assets/js/ops-views.js');
+  const opsViewsJs = readOpsBundleText();
   const modalsJs = readText('assets/js/admin-modals.js');
   const workspaceCss = readText('assets/css/workspace.css');
   assert.ok(opsViewsJs.includes('id="ops-purge-uploaded-att-btn"'));
@@ -627,8 +648,8 @@ test('Phase 25: SQL v20 batch status constraint, reconciliation columns, chunked
 test('Phase 26: Restructured sidebar, clean Directory, Staff Management priority/punch-lock, Annual Leave NIK key & SQL v22', () => {
   const indexHtml = readText('index.html');
   const wsLogic = readText('assets/js/workspace-logic.js');
-  const adminJs = readText('assets/js/admin.js');
-  const opsViewsJs = readText('assets/js/ops-views.js');
+  const adminJs = readAdminBundleText();
+  const opsViewsJs = readOpsBundleText();
   const wsCss = readText('assets/css/workspace.css');
 
   // 1. Attendance Suite -> Staff strictly contains 6 items; Calendar & Conditional Holiday live in SYSTEM SETTINGS
@@ -664,7 +685,7 @@ test('Phase 26: Restructured sidebar, clean Directory, Staff Management priority
 test('Phase 27: Cloud Relay parity across Directory & Annual Leave, Plant column, and getCutiKaryawan proxy', () => {
   const hrmsSyncJs = readText('assets/js/hrms-sync-logic.js');
   const adminModalsJs = readText('assets/js/admin-modals.js');
-  const opsViewsJs = readText('assets/js/ops-views.js');
+  const opsViewsJs = readOpsBundleText();
   const edgeProxyTs = readText('supabase/functions/hrms-proxy/index.ts');
   const serverJs = readText('server.js');
 
@@ -678,11 +699,11 @@ test('Phase 27: Cloud Relay parity across Directory & Annual Leave, Plant column
 });
 
 test('Phase 27B: Annual Leave UUID resolution guard (no emp-dk-001) & HRMS pull progress bar', async () => {
-  const opsViewsJs = readText('assets/js/ops-views.js');
-  const adminJs = readText('assets/js/admin.js');
+  const opsViewsJs = readOpsBundleText();
+  const adminJs = readAdminBundleText();
   const { persistLeaveBalanceRows } = await import('../assets/js/ops-views.js');
 
-  // 1. Progress bar markup & live employee UUID helpers exist in ops-views.js
+  // 1. Progress bar markup & live employee UUID helpers exist in ops-views bundle
   assert.ok(opsViewsJs.includes('id="ops-leave-hrms-progress"'));
   assert.ok(opsViewsJs.includes('id="ops-leave-progress-fill"'));
   assert.ok(opsViewsJs.includes('id="ops-leave-modal-progress"'));
@@ -759,8 +780,8 @@ test('Phase 27B: Annual Leave UUID resolution guard (no emp-dk-001) & HRMS pull 
 
 test('Phase 28: SQL v23 extreme RPC optimization + OFF code, parallel settings load (no attendance waterfall), & PWA subpath/stamp hardening', async () => {
   const sqlV23 = readText('database/migrations/20261219_hrga_v23_perf_and_off_code.sql');
-  const opsViewsJs = readText('assets/js/ops-views.js');
-  const adminJs = readText('assets/js/admin.js');
+  const opsViewsJs = readOpsBundleText();
+  const adminJs = readAdminBundleText();
   const commonJs = readText('assets/js/common.js');
   const swJs = readText('sw.js');
   const stampScriptJs = readText('scripts/stamp-version.mjs');
@@ -903,15 +924,15 @@ test('Phase 28: SQL v23 extreme RPC optimization + OFF code, parallel settings l
 });
 
 test('Phase 29: Fix .rpc().catch crash, SQL v24 p_mode + MATERIALIZED, zero-waterfall Staff load, 251KB lazy chunking & sw.js ASSET_VERSION', async () => {
-  const opsViewsJs = readText('assets/js/ops-views.js');
-  const adminJs = readText('assets/js/admin.js');
+  const opsViewsJs = readOpsBundleText();
+  const adminJs = readAdminBundleText();
   const commonJs = readText('assets/js/common.js');
   const swJs = readText('sw.js');
   const serverJs = readText('server.js');
   const stampScriptJs = readText('scripts/stamp-version.mjs');
   const sqlV24 = readText('database/migrations/20261220_hrga_v24_extreme_staff_perf.sql');
 
-  // 1. No direct .rpc(...).catch or .from(...).catch anywhere in ops-views.js or admin.js (unless wrapped in Promise.resolve/Promise.all)
+  // 1. No direct .rpc(...).catch or .from(...).catch anywhere in ops-views or admin bundles (unless wrapped in Promise.resolve/Promise.all)
   const findDirectSupabaseCatch = (code) => {
     const hits = [];
     const rx = /\.(rpc|from)\s*\(/g;
@@ -943,9 +964,9 @@ test('Phase 29: Fix .rpc().catch crash, SQL v24 p_mode + MATERIALIZED, zero-wate
     }
     return hits;
   };
-  assert.deepEqual(findDirectSupabaseCatch(opsViewsJs), [], 'ops-views.js must never call .rpc(...).catch or .from(...).catch directly');
-  assert.deepEqual(findDirectSupabaseCatch(adminJs), [], 'admin.js must never call .rpc(...).catch or .from(...).catch directly');
-  assert.ok(opsViewsJs.includes('function safeRpcCall('), 'ops-views.js must guard Supabase thenables via safeRpcCall');
+  assert.deepEqual(findDirectSupabaseCatch(opsViewsJs), [], 'ops-views bundle must never call .rpc(...).catch or .from(...).catch directly');
+  assert.deepEqual(findDirectSupabaseCatch(adminJs), [], 'admin bundle must never call .rpc(...).catch or .from(...).catch directly');
+  assert.ok(opsViewsJs.includes('function safeRpcCall('), 'ops-views bundle must guard Supabase thenables via safeRpcCall');
 
   // 2. SQL v24 extreme performance: p_mode, AS MATERIALIZED, OFF counts, zero table alterations
   assert.ok(!/ALTER\s+TABLE\s+/i.test(sqlV24) && !/CREATE\s+TABLE\s+/i.test(sqlV24), 'SQL v24 must NOT alter or create tables');
@@ -957,17 +978,17 @@ test('Phase 29: Fix .rpc().catch crash, SQL v24 p_mode + MATERIALIZED, zero-wate
   assert.ok(/if \(v === 'attendanceStaffManagement' \|\| v === 'attendanceStaffReports'\) \{\s*return \[\];\s*\}/.test(adminJs), 'admin.js must not block Staff Attendance/Reports on employees slice');
   assert.ok(adminJs.includes('preloadOpsState?.(opsCtx, { domain: resolveOpsDomainForView(view), view })'), 'admin.js must pass view hint to preloadOpsState');
 
-  // 4. ops-views.js uses module-level SWR RPC stores, p_mode manage/report, and lazy dynamic imports for 251KB modules
+  // 4. ops-views bundle uses module-level SWR RPC stores, p_mode manage/report, and lazy dynamic imports for 251KB modules
   assert.ok(opsViewsJs.includes('staffCompRpcStore') && opsViewsJs.includes('staffMealRpcStore'));
   assert.ok(opsViewsJs.includes("mode: 'manage'") && opsViewsJs.includes("mode: 'report'"));
-  assert.ok(!/from\s+['"]\.\/ops-seed-data\.js/.test(opsViewsJs), 'ops-views.js must lazy-load ops-seed-data.js');
-  assert.ok(!/from\s+['"]\.\/driver-logic\.js/.test(opsViewsJs), 'ops-views.js must lazy-load driver-logic.js');
-  assert.ok(!/from\s+['"]\.\/driver-reports\.js/.test(opsViewsJs), 'ops-views.js must lazy-load driver-reports.js');
-  assert.ok(!/from\s+['"]\.\/stationery-logic\.js/.test(opsViewsJs), 'ops-views.js must lazy-load stationery-logic.js');
-  assert.ok(opsViewsJs.includes("import('./ops-seed-data.js"));
-  assert.ok(opsViewsJs.includes("import('./driver-logic.js"));
-  assert.ok(opsViewsJs.includes("import('./driver-reports.js"));
-  assert.ok(opsViewsJs.includes("import('./stationery-logic.js"));
+  assert.ok(!/from\s+['"]\.?\.?\/ops-seed-data\.js/.test(opsViewsJs), 'ops-views bundle must lazy-load ops-seed-data.js');
+  assert.ok(!/from\s+['"]\.?\.?\/driver-logic\.js/.test(opsViewsJs), 'ops-views bundle must lazy-load driver-logic.js');
+  assert.ok(!/from\s+['"]\.?\.?\/driver-reports\.js/.test(opsViewsJs), 'ops-views bundle must lazy-load driver-reports.js');
+  assert.ok(!/from\s+['"]\.?\.?\/stationery-logic\.js/.test(opsViewsJs), 'ops-views bundle must lazy-load stationery-logic.js');
+  assert.ok(opsViewsJs.includes("ops-seed-data.js"));
+  assert.ok(opsViewsJs.includes("driver-logic.js"));
+  assert.ok(opsViewsJs.includes("driver-reports.js"));
+  assert.ok(opsViewsJs.includes("stationery-logic.js"));
 
   // 5. common.js fast-exits MutationObserver before iterating children on matrix tables
   assert.ok(commonJs.includes("targetEl.closest?.('.th-filter-popover, [data-no-filter=\"true\"], .stf-matrix-table, .stf-meal-table')"));
@@ -1019,6 +1040,127 @@ test('Phase 29: Fix .rpc().catch crash, SQL v24 p_mode + MATERIALIZED, zero-wate
   const modes = seenRpc.filter(x => x.fnName === 'get_staff_attendance_computed_rpc').map(x => x.params?.p_mode);
   assert.ok(modes.includes('manage'), 'Staff Management must request p_mode: manage');
   assert.ok(modes.includes('report'), 'Staff Reports must request p_mode: report');
+});
+
+test('Phase 30: Modular facade code-splitting, v25 hydration & slim domains, selective admin invalidation, and non-blocking PWA stamp', async () => {
+  // 1. Thin facade ops-views.js (< 8 KB) preserves all 34 public exports + modular views/ chunks exist
+  const facadeText = readText('assets/js/ops-views.js');
+  assert.ok(Buffer.byteLength(facadeText, 'utf8') < 8 * 1024, 'ops-views.js facade must remain < 8 KB');
+  const opsMod = await import('../assets/js/ops-views.js');
+  assert.equal(Object.keys(opsMod).length, 34, 'ops-views.js facade must preserve all 34 public exports');
+
+  for (const relChunk of [
+    'assets/js/views/ops-core.js',
+    'assets/js/views/ops-att-views.js',
+    'assets/js/views/ops-staff-views.js',
+    'assets/js/views/ops-driver-views.js',
+    'assets/js/views/ops-stationery-views.js',
+    'assets/js/views/ops-settings-views.js',
+    'assets/js/views/admin-contract-settings.js',
+    'assets/js/views/admin-system-import.js',
+    'assets/js/views/admin-recruit-vacancies.js',
+    'assets/js/views/admin-recruitment-settings.js'
+  ]) {
+    assert.ok(fs.existsSync(path.join(ROOT, relChunk)), `Missing modular chunk ${relChunk}`);
+    assert.ok(fs.statSync(path.join(ROOT, relChunk)).size > 1000, `Chunk ${relChunk} must be non-trivial`);
+  }
+
+  // 2. Slim domains, memoized tabs, no post-upload triple waterfall, filter fast-path & selective admin refresh
+  const opsCoreJs = readText('assets/js/views/ops-core.js');
+  const opsAttJs = readText('assets/js/views/ops-att-views.js');
+  const opsStkJs = readText('assets/js/views/ops-stationery-views.js');
+  const adminCoreJs = readText('assets/js/admin.js');
+  const commonJs = readText('assets/js/common.js');
+
+  assert.ok(opsCoreJs.includes("'attendance_upload'") && opsCoreJs.includes("'driver_schedule'"));
+  assert.ok(opsCoreJs.includes('invalidateStaffReportAndMealCaches'));
+  assert.ok(opsAttJs.includes("domain: 'attendance_upload'"));
+  assert.ok(opsStkJs.includes('id="ops-atk-tab-body"'));
+  assert.ok(commonJs.includes('hasEverFiltered'));
+  assert.ok(adminCoreJs.includes('async function refreshWorkspaceSlices('));
+  assert.ok(!adminCoreJs.includes("window.alert") && !opsCoreJs.includes("window.open"));
+
+  // 3. Recursive asset stamping in stamp-version.mjs, server.js, package.json & non-blocking candidate portal checks
+  const stampJs = readText('scripts/stamp-version.mjs');
+  const serverJs = readText('server.js');
+  const pkgJson = JSON.parse(readText('package.json'));
+  assert.ok(stampJs.includes('scanDir') && stampJs.includes('item.isDirectory()'));
+  assert.ok(serverJs.includes('item.isDirectory()') && serverJs.includes('recursive'));
+  assert.ok(String(pkgJson.scripts?.lint || '').includes('assets/js/views'));
+  assert.ok(String(pkgJson.scripts?.build || '').includes('esbuild'));
+
+  for (const portalRel of ['apply/index.html', 'form/index.html', 'reholz/form/index.html', 'assets/js/apply-stage1.js', 'assets/js/disc.js']) {
+    const portalText = readText(portalRel);
+    assert.ok(!/await\s+(?:cacheMod\.)?checkCandidatePortalUpdate/.test(portalText), `${portalRel} must not block startup with await checkCandidatePortalUpdate`);
+  }
+
+  // 4. Behavioral check: v25 array dayMeta hydration & holiday/Sunday meal suppression
+  const compHydrated = opsCoreJs && (await import('../assets/js/views/ops-core.js')).hydrateStaffComputedRpcPayload({
+    window: {
+      startDate: '2026-12-06',
+      endDate: '2026-12-07',
+      holidayDates: ['2026-12-07'],
+      dayMeta: [
+        { dateStr: '2026-12-06', dayNum: 6, monthNum: 12, dow: 0, dayShort: 'Min', isSunday: true },
+        { dateStr: '2026-12-07', dayNum: 7, monthNum: 12, dow: 1, dayShort: 'Sen', isSunday: false }
+      ]
+    },
+    summaries: [{
+      employee_no: 'ST 1',
+      days: [
+        { work_date: '2026-12-06', code: 'OFF' },
+        { work_date: '2026-12-07', code: 'OFF' }
+      ]
+    }]
+  });
+  assert.equal(compHydrated.window.dayMeta[0].isSunday, true);
+  assert.equal(compHydrated.window.dayMeta[1].isHoliday, true);
+  assert.equal(compHydrated.summaries[0].days[1].isHoliday, true);
+  assert.equal(compHydrated.summaries[0].days[1].isOffDay, true);
+
+  const { hydrateStaffMealRpcPayload } = await import('../assets/js/views/ops-core.js');
+  const mealHydrated = hydrateStaffMealRpcPayload({
+    window: {
+      startDate: '2026-12-05',
+      endDate: '2026-12-07',
+      holidayDates: ['2026-12-07'],
+      dayMeta: [
+        { dateStr: '2026-12-05', dayNum: 5, monthNum: 12, dow: 6, dayShort: 'Sab', isSunday: false },
+        { dateStr: '2026-12-06', dayNum: 6, monthNum: 12, dow: 0, dayShort: 'Min', isSunday: true },
+        { dateStr: '2026-12-07', dayNum: 7, monthNum: 12, dow: 1, dayShort: 'Sen', isSunday: false }
+      ]
+    },
+    dailyTotals: [
+      { dateStr: '2026-12-05', eligibleCount: 1, totalAmount: 7500, totalEkstraMealAmount: 6000, totalCombinedAmount: 13500 },
+      { dateStr: '2026-12-06', eligibleCount: 0, totalAmount: 0, totalEkstraMealAmount: 6000, totalCombinedAmount: 6000 },
+      { dateStr: '2026-12-07', eligibleCount: 1, totalAmount: 10000, totalEkstraMealAmount: 6000, totalCombinedAmount: 16000 }
+    ],
+    grandTotalEligibleDays: 2,
+    grandTotalAmount: 17500,
+    grandTotalEkstraMealAmount: 18000,
+    grandTotalCombinedAmount: 35500,
+    rows: [{
+      employee_no: 'ST 1',
+      totalEligibleDays: 2,
+      totalAmount: 17500,
+      totalEkstraMealAmount: 18000,
+      totalCombinedAmount: 35500,
+      days: [
+        { work_date: '2026-12-05', attCode: 'H', check_in: '07:14:00', check_out: '15:02:00', eligible: true, amount: 7500, overtimeHours: 2.0, ekstraMealAmount: 6000 },
+        { work_date: '2026-12-06', attCode: 'OFF', isOffDay: true, check_in: '08:00:00', check_out: '17:00:00', eligible: false, amount: 0, overtimeHours: 2.0, ekstraMealAmount: 6000 },
+        { work_date: '2026-12-07', attCode: 'H', check_in: '07:11:00', check_out: '19:00:00', eligible: true, amount: 10000, overtimeHours: 2.0, ekstraMealAmount: 6000 }
+      ]
+    }]
+  });
+  assert.equal(mealHydrated.rows[0].days[0].ekstraUnits, 1);
+  assert.equal(mealHydrated.rows[0].days[1].ekstraMealAmount, 0, 'Sunday piket must NOT grant ekstra meal');
+  assert.equal(mealHydrated.rows[0].days[2].amount, 0, 'National Holiday piket must NOT grant regular meal');
+  assert.equal(mealHydrated.rows[0].days[2].ekstraMealAmount, 0, 'National Holiday piket must NOT grant ekstra meal');
+  assert.equal(mealHydrated.rows[0].days[2].attCode, 'OFF');
+  assert.equal(mealHydrated.rows[0].totalEligibleDays, 1);
+  assert.equal(mealHydrated.rows[0].totalAmount, 7500);
+  assert.equal(mealHydrated.rows[0].totalEkstraMealAmount, 6000);
+  assert.equal(mealHydrated.grandTotalCombinedAmount, 13500);
 });
 
 

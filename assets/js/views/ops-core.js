@@ -6,7 +6,8 @@ import {
   DEFAULT_HOLIDAY_OVERTIME_TARIFF,
   STAFF_ATTENDANCE_CODE_ORDER,
   DEFAULT_STAFF_CODEBOOK,
-  normalizeOpsSettings
+  normalizeOpsSettings,
+  calculateEkstraMealUnits
 } from '../ops-settings-logic.js?v=20261124-hrga-workspace-22';
 import {
   compactNik,
@@ -246,20 +247,48 @@ export function hydrateStaffComputedRpcPayload(data) {
   if (!data || typeof data !== 'object' || !Array.isArray(data.summaries)) return data;
   const win = data.window && typeof data.window === 'object' ? data.window : {};
   const holidaySet = new Set(Array.isArray(win.holidayDates) ? win.holidayDates : []);
-  const rawDayMeta = win.dayMeta && typeof win.dayMeta === 'object' ? win.dayMeta : {};
   const dayMetaByDate = new Map();
-  for (const iso of Array.isArray(win.dates) ? win.dates : []) {
-    const cleanIso = String(iso || '');
-    if (!cleanIso) continue;
-    const metaEntry = rawDayMeta[cleanIso] || {};
-    const dt = new Date(`${cleanIso}T00:00:00Z`);
-    const dow = Number.isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
-    dayMetaByDate.set(cleanIso, {
-      dayNum: metaEntry.dayNum ?? Number(cleanIso.slice(8, 10) || 0),
-      dayShort: metaEntry.dayShort ?? UTC_DAY_SHORT[dow],
-      isSunday: metaEntry.isSunday ?? (dow === 0),
-      isHoliday: Boolean(metaEntry.isHoliday) || holidaySet.has(cleanIso)
-    });
+
+  if (Array.isArray(win.dayMeta)) {
+    for (const metaEntry of win.dayMeta) {
+      if (!metaEntry || typeof metaEntry !== 'object') continue;
+      const cleanIso = String(metaEntry.dateStr || metaEntry.work_date || '');
+      if (!cleanIso) continue;
+      const dt = new Date(`${cleanIso}T00:00:00Z`);
+      const dow = Number.isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
+      const isSun = metaEntry.isSunday ?? (dow === 0);
+      const isHol = Boolean(metaEntry.isHoliday) || holidaySet.has(cleanIso);
+      if (isHol) holidaySet.add(cleanIso);
+      metaEntry.dateStr = cleanIso;
+      if (!('dayNum' in metaEntry)) metaEntry.dayNum = Number(cleanIso.slice(8, 10) || 0);
+      if (!('monthNum' in metaEntry)) metaEntry.monthNum = Number(cleanIso.slice(5, 7) || 0);
+      if (!('dayShort' in metaEntry)) metaEntry.dayShort = UTC_DAY_SHORT[dow];
+      metaEntry.isSunday = Boolean(isSun);
+      metaEntry.isHoliday = isHol;
+      if (!('isOffDay' in metaEntry)) metaEntry.isOffDay = Boolean(isSun || isHol);
+      dayMetaByDate.set(cleanIso, metaEntry);
+    }
+  } else {
+    const rawDayMeta = win.dayMeta && typeof win.dayMeta === 'object' ? win.dayMeta : {};
+    for (const iso of Array.isArray(win.dates) ? win.dates : []) {
+      const cleanIso = String(iso || '');
+      if (!cleanIso) continue;
+      const metaEntry = rawDayMeta[cleanIso] || {};
+      const dt = new Date(`${cleanIso}T00:00:00Z`);
+      const dow = Number.isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
+      const isSun = Boolean(metaEntry.isSunday ?? (dow === 0));
+      const isHol = Boolean(metaEntry.isHoliday) || holidaySet.has(cleanIso);
+      if (isHol) holidaySet.add(cleanIso);
+      dayMetaByDate.set(cleanIso, {
+        dateStr: cleanIso,
+        dayNum: metaEntry.dayNum ?? Number(cleanIso.slice(8, 10) || 0),
+        monthNum: metaEntry.monthNum ?? Number(cleanIso.slice(5, 7) || 0),
+        dayShort: metaEntry.dayShort ?? UTC_DAY_SHORT[dow],
+        isSunday: isSun,
+        isHoliday: isHol,
+        isOffDay: Boolean(metaEntry.isOffDay ?? (isSun || isHol))
+      });
+    }
   }
 
   for (const s of data.summaries) {
@@ -272,17 +301,26 @@ export function hydrateStaffComputedRpcPayload(data) {
         const dt = new Date(`${iso}T00:00:00Z`);
         const dow = Number.isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
         m = {
+          dateStr: iso,
           dayNum: Number(iso.slice(8, 10) || 0),
+          monthNum: Number(iso.slice(5, 7) || 0),
           dayShort: UTC_DAY_SHORT[dow],
           isSunday: dow === 0,
-          isHoliday: holidaySet.has(iso)
+          isHoliday: holidaySet.has(iso),
+          isOffDay: dow === 0 || holidaySet.has(iso)
         };
         dayMetaByDate.set(iso, m);
       }
       if (!('dayNum' in d)) d.dayNum = m?.dayNum ?? Number(iso.slice(8, 10) || 0);
       if (!('dayShort' in d)) d.dayShort = m?.dayShort ?? '';
-      if (!('isSunday' in d)) d.isSunday = Boolean(m?.isSunday);
-      if (!('isHoliday' in d)) d.isHoliday = Boolean(m?.isHoliday);
+      d.isSunday = Boolean(('isSunday' in d ? d.isSunday : false) || m?.isSunday);
+      d.isHoliday = Boolean(('isHoliday' in d ? d.isHoliday : false) || m?.isHoliday || holidaySet.has(iso));
+      d.isOffDay = Boolean(
+        ('isOffDay' in d ? d.isOffDay : false) ||
+        d.isSunday ||
+        d.isHoliday ||
+        String(d.code || '').trim().toUpperCase() === 'OFF'
+      );
       if (!('check_in' in d)) d.check_in = '';
       if (!('check_out' in d)) d.check_out = '';
       if (!('uploaded_check_in' in d)) d.uploaded_check_in = '';
@@ -298,40 +336,165 @@ export function hydrateStaffComputedRpcPayload(data) {
   return data;
 }
 
-export function hydrateStaffMealRpcPayload(data) {
+export function hydrateStaffMealRpcPayload(data, settings = null) {
   if (!data || typeof data !== 'object' || !Array.isArray(data.rows)) return data;
+  const effSettings = settings || getCachedOpsSettings();
+  const win = data.window && typeof data.window === 'object' ? data.window : {};
+  const holidaySet = new Set(Array.isArray(win.holidayDates) ? win.holidayDates : []);
   const dayMetaByDate = new Map();
+
+  if (Array.isArray(win.dayMeta)) {
+    for (const metaEntry of win.dayMeta) {
+      if (!metaEntry || typeof metaEntry !== 'object') continue;
+      const iso = String(metaEntry.dateStr || metaEntry.work_date || '');
+      if (!iso) continue;
+      const dt = new Date(`${iso}T00:00:00Z`);
+      const dow = Number.isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
+      const isSun = Boolean(metaEntry.isSunday ?? (dow === 0));
+      const isHol = Boolean(metaEntry.isHoliday) || holidaySet.has(iso);
+      if (isHol) holidaySet.add(iso);
+      metaEntry.dateStr = iso;
+      if (!('dayNum' in metaEntry)) metaEntry.dayNum = Number(iso.slice(8, 10) || 0);
+      if (!('monthNum' in metaEntry)) metaEntry.monthNum = Number(iso.slice(5, 7) || 0);
+      if (!('dayShort' in metaEntry)) metaEntry.dayShort = UTC_DAY_SHORT[dow];
+      metaEntry.isSunday = isSun;
+      metaEntry.isHoliday = isHol;
+      metaEntry.isOffDay = Boolean(metaEntry.isOffDay || isSun || isHol);
+      dayMetaByDate.set(iso, metaEntry);
+    }
+  }
+
+  const removedByDate = new Map();
+  let grandRemovedEligible = 0;
+  let grandRemovedAmount = 0;
+  let grandRemovedEkstra = 0;
+
   for (const r of data.rows) {
     if (!r || typeof r !== 'object') continue;
-    if (!('totalCombinedAmount' in r)) {
-      r.totalCombinedAmount = Number(r.totalMealAmount || 0) + Number(r.totalOvertimeMealAmount || 0);
-    }
-    if (!Array.isArray(r.days)) continue;
-    for (const d of r.days) {
-      if (!d || typeof d !== 'object') continue;
-      const iso = String(d.work_date || '');
-      let m = dayMetaByDate.get(iso);
-      if (!m && iso) {
-        const dt = new Date(`${iso}T00:00:00Z`);
-        const dow = Number.isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
-        m = {
-          dayNum: Number(iso.slice(8, 10) || 0),
-          monthNum: Number(iso.slice(5, 7) || 0),
-          dayShort: UTC_DAY_SHORT[dow]
-        };
-        dayMetaByDate.set(iso, m);
+    let rowRemovedEligible = 0;
+    let rowRemovedAmount = 0;
+    let rowRemovedEkstra = 0;
+
+    if (Array.isArray(r.days)) {
+      for (const d of r.days) {
+        if (!d || typeof d !== 'object') continue;
+        const iso = String(d.work_date || '');
+        let m = dayMetaByDate.get(iso);
+        if (!m && iso) {
+          const dt = new Date(`${iso}T00:00:00Z`);
+          const dow = Number.isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
+          m = {
+            dateStr: iso,
+            dayNum: Number(iso.slice(8, 10) || 0),
+            monthNum: Number(iso.slice(5, 7) || 0),
+            dayShort: UTC_DAY_SHORT[dow],
+            isSunday: dow === 0,
+            isHoliday: holidaySet.has(iso),
+            isOffDay: dow === 0 || holidaySet.has(iso)
+          };
+          dayMetaByDate.set(iso, m);
+        }
+        if (!('dayNum' in d)) d.dayNum = m?.dayNum ?? Number(iso.slice(8, 10) || 0);
+        if (!('monthNum' in d)) d.monthNum = m?.monthNum ?? Number(iso.slice(5, 7) || 0);
+        if (!('dayShort' in d)) d.dayShort = m?.dayShort ?? '';
+        if (!('check_in' in d)) d.check_in = '';
+        if (!('check_out' in d)) d.check_out = '';
+        if (!('reason' in d)) d.reason = '';
+        if (!('overtimeHours' in d)) d.overtimeHours = 0;
+
+        const prevEligible = Boolean(d.eligible);
+        const prevAmt = Math.round(Number(d.amount ?? d.mealAmount ?? 0));
+        const prevEks = Math.round(Number(d.ekstraMealAmount ?? d.overtimeMealAmount ?? 0));
+        const codeUp = String(d.attCode || '').trim().toUpperCase();
+        const isSun = Boolean(d.isSunday ?? m?.isSunday);
+        const isHol = Boolean(d.isHoliday || m?.isHoliday || holidaySet.has(iso));
+        const isOff = Boolean(d.isOffDay || isSun || isHol || codeUp === 'OFF');
+
+        d.isSunday = isSun;
+        d.isHoliday = isHol;
+        d.isOffDay = isOff;
+
+        if (isOff) {
+          if (prevEligible) {
+            rowRemovedEligible += 1;
+            grandRemovedEligible += 1;
+          }
+          if (prevAmt > 0) {
+            rowRemovedAmount += prevAmt;
+            grandRemovedAmount += prevAmt;
+          }
+          if (prevEks > 0) {
+            rowRemovedEkstra += prevEks;
+            grandRemovedEkstra += prevEks;
+          }
+          if (iso && (prevEligible || prevAmt > 0 || prevEks > 0)) {
+            const cur = removedByDate.get(iso) || { eligible: 0, amount: 0, ekstra: 0 };
+            cur.eligible += prevEligible ? 1 : 0;
+            cur.amount += prevAmt;
+            cur.ekstra += prevEks;
+            removedByDate.set(iso, cur);
+          }
+          d.eligible = false;
+          d.amount = 0;
+          d.mealAmount = 0;
+          d.ekstraMealAmount = 0;
+          d.overtimeMealAmount = 0;
+          d.combinedAmount = 0;
+          d.overtimeHours = 0;
+          d.ekstraUnits = 0;
+          d.attCode = 'OFF';
+          d.reason = 'Libur';
+        } else {
+          d.eligible = prevEligible;
+          d.attCode = String(d.attCode || '') || '-';
+          d.amount = prevAmt;
+          d.mealAmount = prevAmt;
+          d.ekstraMealAmount = prevEks;
+          d.overtimeMealAmount = prevEks;
+          d.combinedAmount = prevAmt + prevEks;
+          d.ekstraUnits = calculateEkstraMealUnits(d, effSettings);
+        }
       }
-      if (!('dayNum' in d)) d.dayNum = m?.dayNum ?? Number(iso.slice(8, 10) || 0);
-      if (!('monthNum' in d)) d.monthNum = m?.monthNum ?? Number(iso.slice(5, 7) || 0);
-      if (!('dayShort' in d)) d.dayShort = m?.dayShort ?? '';
-      if (!('isOffDay' in d)) d.isOffDay = false;
-      if (!('attCode' in d)) d.attCode = '-';
-      if (!('mealAmount' in d)) d.mealAmount = 0;
-      if (!('overtimeMealAmount' in d)) d.overtimeMealAmount = 0;
-      if (!('combinedAmount' in d)) {
-        d.combinedAmount = Number(d.mealAmount || 0) + Number(d.overtimeMealAmount || 0);
+    }
+
+    const baseEligible = Number(r.totalEligibleDays || 0);
+    const baseAmt = Number(r.totalAmount ?? r.totalMealAmount ?? 0);
+    const baseEks = Number(r.totalEkstraMealAmount ?? r.totalOvertimeMealAmount ?? 0);
+    r.totalEligibleDays = Math.max(0, baseEligible - rowRemovedEligible);
+    r.totalAmount = Math.max(0, baseAmt - rowRemovedAmount);
+    r.totalMealAmount = r.totalAmount;
+    r.totalEkstraMealAmount = Math.max(0, baseEks - rowRemovedEkstra);
+    r.totalOvertimeMealAmount = r.totalEkstraMealAmount;
+    r.totalCombinedAmount = r.totalAmount + r.totalEkstraMealAmount;
+  }
+
+  if (Array.isArray(data.dailyTotals)) {
+    for (const dt of data.dailyTotals) {
+      if (!dt || typeof dt !== 'object') continue;
+      const rm = removedByDate.get(String(dt.dateStr || ''));
+      if (rm) {
+        dt.eligibleCount = Math.max(0, Number(dt.eligibleCount || 0) - rm.eligible);
+        dt.totalAmount = Math.max(0, Number(dt.totalAmount || 0) - rm.amount);
+        dt.totalEkstraMealAmount = Math.max(0, Number(dt.totalEkstraMealAmount || 0) - rm.ekstra);
+        dt.totalCombinedAmount = dt.totalAmount + dt.totalEkstraMealAmount;
       }
     }
+  }
+
+  if ('grandTotalEligibleDays' in data) {
+    data.grandTotalEligibleDays = Math.max(0, Number(data.grandTotalEligibleDays || 0) - grandRemovedEligible);
+  }
+  if ('grandTotalAmount' in data) {
+    data.grandTotalAmount = Math.max(0, Number(data.grandTotalAmount || 0) - grandRemovedAmount);
+  }
+  if ('grandTotalEkstraMealAmount' in data) {
+    data.grandTotalEkstraMealAmount = Math.max(0, Number(data.grandTotalEkstraMealAmount || 0) - grandRemovedEkstra);
+  }
+  if ('grandTotalCombinedAmount' in data) {
+    data.grandTotalCombinedAmount = Math.max(
+      0,
+      Number(data.grandTotalCombinedAmount || 0) - grandRemovedAmount - grandRemovedEkstra
+    );
   }
   return data;
 }
@@ -408,7 +571,7 @@ export async function callStaffMealRpc(sb, { anchorDate, entity = 'ALL', force =
         p_entity: normEntity
       });
       if (!rpcRes?.error && rpcRes?.data && Array.isArray(rpcRes.data.rows)) {
-        const hydrated = hydrateStaffMealRpcPayload(rpcRes.data);
+        const hydrated = hydrateStaffMealRpcPayload(rpcRes.data, getCachedOpsSettings());
         staffMealRpcStore.set(key, { data: hydrated, at: Date.now() });
         return hydrated;
       }
@@ -1522,4 +1685,4 @@ export async function getDashboardModuleSummary(ctx) {
   };
 }
 
-export { DEFAULT_OPS_SETTINGS, DEFAULT_WEEKDAY_OVERTIME_TARIFF, DEFAULT_HOLIDAY_OVERTIME_TARIFF, STAFF_ATTENDANCE_CODE_ORDER, DEFAULT_STAFF_CODEBOOK, consolidateCrossSourceEvents };
+export { DEFAULT_OPS_SETTINGS, DEFAULT_WEEKDAY_OVERTIME_TARIFF, DEFAULT_HOLIDAY_OVERTIME_TARIFF, STAFF_ATTENDANCE_CODE_ORDER, DEFAULT_STAFF_CODEBOOK, consolidateCrossSourceEvents, isEmployeeExcludedFromAttendance };

@@ -16,6 +16,9 @@ import {
   getCurrentDriverHalfPeriod,
   formatDmyDash
 } from './workspace-logic.js?v=20261124-hrga-workspace-22';
+import {
+  formatStaffMealCellBadge
+} from './ops-settings-logic.js?v=20261124-hrga-workspace-22';
 
 function esc(v) {
   return String(v ?? '')
@@ -595,6 +598,13 @@ const STANDALONE_PRINT_CSS = `
     font-weight: 700;
     font-size: 6px;
     padding: 2px 2.5px !important;
+  }
+  .stf-print-table th.stf-print-sun,
+  .stf-print-table td.stf-print-sun,
+  .stf-print-table-ultra th.stf-print-sun,
+  .stf-print-table-ultra td.stf-print-sun {
+    background: #fef9c3 !important;
+    color: #854d0e !important;
   }
   .stf-print-grand-table {
     margin-top: 6px;
@@ -1480,11 +1490,32 @@ function buildStaffMealPrintColgroupHtml(dayCount = 7) {
   `;
 }
 
-export function buildStaffMealDeptPrintBlockHtml(dept, dayMeta = [], { showDeptHeader = true } = {}) {
+export function buildStaffMealDeptPrintBlockHtml(dept, dayMeta = [], { showDeptHeader = true, settings = null } = {}) {
   const fmtCompactNum = val => Math.round(Number(val || 0)).toLocaleString('id-ID');
   const rows = Array.isArray(dept?.rows) ? dept.rows : [];
   const totalColsCount = 7 + dayMeta.length;
   const colgroupHtml = buildStaffMealPrintColgroupHtml(dayMeta.length);
+
+  const offColDates = new Set();
+  dayMeta.forEach((m, di) => {
+    if (!m?.dateStr) return;
+    if (m.isSunday || m.isHoliday || m.isOffDay) {
+      offColDates.add(m.dateStr);
+      return;
+    }
+    if (rows.length > 0) {
+      let offCount = 0;
+      for (const row of rows) {
+        const d = row.days?.[di];
+        if (d && (d.isOffDay || d.isSunday || d.isHoliday || String(d.attCode || '').trim().toUpperCase() === 'OFF')) {
+          offCount++;
+        }
+      }
+      if (offCount >= Math.max(1, Math.ceil(rows.length * 0.8))) {
+        offColDates.add(m.dateStr);
+      }
+    }
+  });
 
   const renderCompactThead = () => `
     <thead>
@@ -1492,11 +1523,14 @@ export function buildStaffMealDeptPrintBlockHtml(dept, dayMeta = [], { showDeptH
         <th>No</th>
         <th class="l">Nama</th>
         <th>NIK</th>
-        ${dayMeta.map(m => `
-          <th class="${m.isSunday ? 'stf-print-sun' : ''}">
+        ${dayMeta.map(m => {
+          const isSunOrHol = Boolean(m.isSunday || m.isHoliday || m.isOffDay || offColDates.has(m.dateStr));
+          return `
+          <th class="${isSunOrHol ? 'stf-print-sun' : ''}">
             ${esc(m.dayShort)}<br><small>${String(m.dayNum).padStart(2, '0')}/${String(m.monthNum).padStart(2, '0')}</small>
           </th>
-        `).join('')}
+        `;
+        }).join('')}
         <th class="num">Hr</th>
         <th class="num">Mkn</th>
         <th class="num">Eks</th>
@@ -1517,15 +1551,22 @@ export function buildStaffMealDeptPrintBlockHtml(dept, dayMeta = [], { showDeptH
         <td class="l"><b>${esc(r.employee_name)}</b>${exBadge}</td>
         <td class="nik">${esc(r.employee_no)}</td>
         ${(r.days || []).map(d => {
-          const bgCls = d.isOffDay ? 'stf-print-sun' : '';
+          const isOffCell = Boolean(
+            d.isOffDay ||
+            d.isSunday ||
+            d.isHoliday ||
+            offColDates.has(d.work_date) ||
+            String(d.attCode || '').trim().toUpperCase() === 'OFF'
+          );
+          const bgCls = isOffCell ? 'stf-print-sun' : '';
+          if (isOffCell) {
+            return `<td class="${bgCls}">OFF</td>`;
+          }
+          const badgeText = formatStaffMealCellBadge(d, settings);
           const tapHint = d.check_in || d.check_out
-            ? `<div class="stf-p-tap">${esc((d.check_in || '--:--').slice(0, 5))}${d.check_out ? `-${esc(d.check_out.slice(0, 5))}` : ''}</div>`
+            ? `<div class="stf-p-tap">${esc((d.check_in || '--:--').slice(0, 5))}${d.check_out ? `–${esc(d.check_out.slice(0, 5))}` : ''}</div>`
             : '';
-          const emHint = d.ekstraMealAmount > 0 ? `<div class="stf-p-eks">+${Number(d.ekstraMealAmount).toLocaleString('id-ID')}</div>` : '';
-          const mainLine = d.eligible
-            ? `<b>${Number(d.amount || 0).toLocaleString('id-ID')}</b>`
-            : (d.check_in || d.check_out ? '0' : esc(d.attCode || '-'));
-          return `<td class="${bgCls}">${mainLine}${tapHint}${emHint}</td>`;
+          return `<td class="${bgCls}"><b>${esc(badgeText)}</b>${tapHint}</td>`;
         }).join('')}
         <td class="num"><b>${r.totalEligibleDays || 0}</b></td>
         <td class="num">${fmtCompactNum(r.totalAmount)}</td>
@@ -1615,7 +1656,7 @@ export function buildStaffMealGlobalPrintSheetHtml({
     : `
       ${departments.map((dept, deptIdx) => `
         ${deptIdx > 0 ? '<div class="stf-print-dept-gap-block"><div class="stf-print-dept-gap"></div></div>' : ''}
-        ${buildStaffMealDeptPrintBlockHtml(dept, dayMeta, { showDeptHeader: true })}
+        ${buildStaffMealDeptPrintBlockHtml(dept, dayMeta, { showDeptHeader: true, settings })}
       `).join('')}
       <table class="stf-print-table stf-print-table-ultra stf-print-grand-table">
         <tbody>

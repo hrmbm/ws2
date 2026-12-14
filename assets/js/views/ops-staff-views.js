@@ -2,7 +2,8 @@
 import {
   DEFAULT_OPS_SETTINGS,
   STAFF_ATTENDANCE_CODE_ORDER,
-  DEFAULT_STAFF_CODEBOOK
+  DEFAULT_STAFF_CODEBOOK,
+  formatStaffMealCellBadge
 } from '../ops-settings-logic.js?v=20261124-hrga-workspace-22';
 import {
   compactNik,
@@ -41,6 +42,7 @@ import {
   getCachedOpsSettings,
   callStaffComputedRpc,
   callStaffMealRpc,
+  hydrateStaffMealRpcPayload,
   invalidateStaffReportAndMealCaches,
   syncOpsStateCache,
   saveDemoOpsState,
@@ -1343,10 +1345,20 @@ export async function renderStaffReportsView(host, ctx) {
           entity: entityFilter
         });
         if (mealData && Array.isArray(mealData.rows)) {
-          fullMeal = {
+          const calHolidayDates = (state.calendarDays || [])
+            .filter(c => c?.cal_date && (c.day_type === 'HOLIDAY' || c.day_type === 'CUTI_BERSAMA'))
+            .map(c => c.cal_date);
+          fullMeal = hydrateStaffMealRpcPayload({
             ...mealData,
-            window: { ...mealWin, ...(mealData.window || {}) }
-          };
+            window: {
+              ...mealWin,
+              ...(mealData.window || {}),
+              holidayDates: [...new Set([
+                ...(Array.isArray(mealData.window?.holidayDates) ? mealData.window.holidayDates : []),
+                ...calHolidayDates
+              ])]
+            }
+          }, state.settings);
         }
       }
 
@@ -1449,17 +1461,63 @@ export async function renderStaffReportsView(host, ctx) {
     const mealRep = mealCtx?.mealRep || null;
     const groupedMeal = mealCtx?.groupedMeal || null;
 
-    const buildAbsRowHtml = (r, forPrint = false) => {
+    const calHolidayDates = new Set(
+      (state.calendarDays || [])
+        .filter(c => c?.cal_date && (c.day_type === 'HOLIDAY' || c.day_type === 'CUTI_BERSAMA'))
+        .map(c => c.cal_date)
+    );
+
+    const resolveAbsHolidayAndOffCols = absData => {
+      const holSet = new Set([
+        ...calHolidayDates,
+        ...(Array.isArray(absData?.window?.holidayDates) ? absData.window.holidayDates : [])
+      ]);
+      const metas = absData?.window?.dayMeta || [];
+      const rows = absData?.summaries || [];
+      const offColDates = new Set();
+      metas.forEach((m, di) => {
+        if (!m?.dateStr) return;
+        if (m.isHoliday) holSet.add(m.dateStr);
+        if (m.isSunday || m.isOffDay || holSet.has(m.dateStr)) {
+          offColDates.add(m.dateStr);
+          return;
+        }
+        if (rows.length > 0) {
+          let offCount = 0;
+          for (const row of rows) {
+            const d = row.days?.[di];
+            if (d && (d.isHoliday || d.isSunday || d.isOffDay || String(d.code || '').trim().toUpperCase() === 'OFF')) {
+              offCount++;
+            }
+          }
+          if (offCount >= Math.max(1, Math.ceil(rows.length * 0.8))) {
+            offColDates.add(m.dateStr);
+          }
+        }
+      });
+      return { holSet, offColDates };
+    };
+
+    const absColMeta = computed ? resolveAbsHolidayAndOffCols(computed) : { holSet: calHolidayDates, offColDates: new Set() };
+
+    const buildAbsRowHtml = (r, forPrint = false, colMeta = absColMeta) => {
       const nameTd = forPrint ? 'l' : 'stf-sticky-name l';
       const nikTd = forPrint ? '' : 'stf-sticky-nik nowrap';
-      const holCls = forPrint ? 'stf-print-hol' : 'stf-col-hol';
       const sunCls = forPrint ? 'stf-print-sun' : 'stf-col-sun';
       const days = r.days || [];
       let dayCells = '';
       for (let i = 0; i < days.length; i++) {
         const d = days[i];
         const disp = d.code === 'PERLU_PEMERIKSAAN_HR' ? '' : (d.code || '');
-        const bgCls = d.isHoliday ? holCls : (d.isSunday ? sunCls : '');
+        const isYellowDay = Boolean(
+          d.isSunday ||
+          d.isHoliday ||
+          d.isOffDay ||
+          colMeta.holSet.has(d.work_date) ||
+          colMeta.offColDates.has(d.work_date) ||
+          disp === 'OFF'
+        );
+        const bgCls = isYellowDay ? sunCls : '';
         const codeCls = STAFF_CODE_CLASS_MAP[disp] || 'stf-code-muted';
         dayCells += `<td class="${bgCls} ${codeCls}" title="${esc(d.work_date)} · ${esc(disp || 'Belum diisi')}">${esc(disp || '-')}</td>`;
       }
@@ -1473,7 +1531,9 @@ export async function renderStaffReportsView(host, ctx) {
     const buildAbsensiTableHtml = ({ forPrint = false } = {}) => {
       const absData = computed || getComputedAbsensi().computed;
       const totalsData = computed ? absTotals : getComputedAbsensi().absTotals;
+      const colMeta = resolveAbsHolidayAndOffCols(absData);
       const cls = forPrint ? 'stf-print-table' : 'stf-matrix-table';
+      const sunCls = forPrint ? 'stf-print-sun' : 'stf-col-sun';
       const emptyAbsHtml = `<tr><td colspan="${2 + absData.window.dayMeta.length + totalCols.length}" class="empty">Tidak ada data staff.</td></tr>`;
       return `
         <table class="${cls}" data-no-filter="true">
@@ -1485,12 +1545,21 @@ export async function renderStaffReportsView(host, ctx) {
               <th colspan="${totalCols.length}">Total</th>
             </tr>
             <tr>
-              ${absData.window.dayMeta.map(m => `<th title="${esc(formatDmyDash(m.dateStr))} (${m.dayShort})" class="${m.isSunday ? (forPrint ? 'stf-print-sun' : 'stf-col-sun') : ''}">${m.dayNum}</th>`).join('')}
+              ${absData.window.dayMeta.map(m => {
+                const isSunOrHol = Boolean(
+                  m.isSunday ||
+                  m.isHoliday ||
+                  m.isOffDay ||
+                  colMeta.holSet.has(m.dateStr) ||
+                  colMeta.offColDates.has(m.dateStr)
+                );
+                return `<th title="${esc(formatDmyDash(m.dateStr))} (${m.dayShort})" class="${isSunOrHol ? sunCls : ''}">${m.dayNum}</th>`;
+              }).join('')}
               ${totalCols.map(c => `<th class="stf-tot-th">${esc(c)}</th>`).join('')}
             </tr>
           </thead>
           ${forPrint
-            ? `<tbody>${absData.summaries.length ? absData.summaries.map(r => buildAbsRowHtml(r, true)).join('') : emptyAbsHtml}</tbody>`
+            ? `<tbody>${absData.summaries.length ? absData.summaries.map(r => buildAbsRowHtml(r, true, colMeta)).join('') : emptyAbsHtml}</tbody>`
             : '<tbody id="ops-srep-abs-tbody"></tbody>'}
           ${absData.summaries.length ? `
             <tfoot>
@@ -1512,7 +1581,38 @@ export async function renderStaffReportsView(host, ctx) {
           : groupedMeal.departments.filter(d => d.department === selectedMealDept))
       : [];
 
-    const buildMealRowHtml = (r, displayNo) => {
+    const resolveMealOffColumns = mData => {
+      const holSet = new Set([
+        ...calHolidayDates,
+        ...(Array.isArray(mData?.window?.holidayDates) ? mData.window.holidayDates : [])
+      ]);
+      const metas = mData?.window?.dayMeta || [];
+      const allRows = mData?.rows || [];
+      const offColDates = new Set();
+      metas.forEach((m, di) => {
+        if (!m?.dateStr) return;
+        if (m.isHoliday) holSet.add(m.dateStr);
+        if (m.isSunday || m.isOffDay || holSet.has(m.dateStr)) {
+          offColDates.add(m.dateStr);
+          return;
+        }
+        if (allRows.length > 0) {
+          let offCount = 0;
+          for (const row of allRows) {
+            const d = row.days?.[di];
+            if (d && (d.isOffDay || d.isSunday || d.isHoliday || String(d.attCode || '').trim().toUpperCase() === 'OFF')) {
+              offCount++;
+            }
+          }
+          if (offCount >= Math.max(1, Math.ceil(allRows.length * 0.8))) {
+            offColDates.add(m.dateStr);
+          }
+        }
+      });
+      return { holSet, offColDates };
+    };
+
+    const buildMealRowHtml = (r, displayNo, mealColMeta = { holSet: calHolidayDates, offColDates: new Set() }) => {
       const hasCustomRate = r.mealException?.mode === 'custom_amount';
       const customTip = hasCustomRate
         ? `${r.mealException.reason || r.mealException.note || 'Tarif khusus'}: Sen-Jum ${fmtIdr(r.mealException.weekdayAmount)} / Sabtu ${fmtIdr(r.mealException.saturdayAmount)}`
@@ -1526,15 +1626,24 @@ export async function renderStaffReportsView(host, ctx) {
         <td class="l"><div class="stf-meal-name-wrap" title="${esc(customTip)}"><span class="stf-meal-name-text">${esc(r.employee_name)}</span>${exBadge}</div></td>
         <td class="nowrap"><code>${esc(r.employee_no)}</code></td>
         ${r.days.map(d => {
-          const bgCls = d.isOffDay ? 'stf-col-sun' : '';
+          const isOffCell = Boolean(
+            d.isOffDay ||
+            d.isSunday ||
+            d.isHoliday ||
+            mealColMeta.holSet.has(d.work_date) ||
+            mealColMeta.offColDates.has(d.work_date) ||
+            String(d.attCode || '').trim().toUpperCase() === 'OFF'
+          );
+          const bgCls = isOffCell ? 'stf-col-sun' : '';
+          if (isOffCell) {
+            return `<td class="${bgCls} stf-meal-no" title="Libur"><div class="stf-meal-day-cell"><span>OFF</span></div></td>`;
+          }
+          const badgeText = formatStaffMealCellBadge(d, state.settings);
           const tapHint = d.check_in || d.check_out
             ? `<small>${esc((d.check_in || '--:--').slice(0, 5))}${d.check_out ? `–${esc(d.check_out.slice(0, 5))}` : ''}</small>`
             : '';
-          const emHint = d.ekstraMealAmount > 0 ? `<small>+${d.ekstraMealAmount.toLocaleString('id-ID')}</small>` : '';
-          const mainText = d.eligible
-            ? `<span>${d.amount.toLocaleString('id-ID')}</span>${tapHint}${emHint}`
-            : (d.check_in || d.check_out ? `<span>0</span>${tapHint}${emHint}` : `<span>${esc(d.attCode || '-')}</span>${emHint}`);
-          const titleTip = `${d.reason}${d.ekstraMealAmount > 0 ? ` | Ekstra Meal OT (${d.overtimeHours}j): ${fmtIdr(d.ekstraMealAmount)}` : ''}`;
+          const mainText = `<span>${esc(badgeText)}</span>${tapHint}`;
+          const titleTip = `${d.reason || badgeText}${d.ekstraMealAmount > 0 ? ` | Ekstra Meal OT (${d.overtimeHours}j): ${fmtIdr(d.ekstraMealAmount)}` : ''}`;
           return `<td class="${bgCls} ${d.eligible || d.ekstraMealAmount > 0 ? 'stf-meal-yes' : 'stf-meal-no'}" title="${esc(titleTip)}"><div class="stf-meal-day-cell">${mainText}</div></td>`;
         }).join('')}
         <td class="num"><b>${r.totalEligibleDays}</b></td>
@@ -1550,6 +1659,7 @@ export async function renderStaffReportsView(host, ctx) {
       startNumber = 1
     } = {}) => {
       const mData = mealRep || getComputedMeal().mealRep;
+      const mealColMeta = resolveMealOffColumns(mData);
       const dayCount = Math.max(1, mData.window.dayMeta.length);
       const dayColPct = (44 / dayCount).toFixed(4);
       const colgroupHtml = `
@@ -1564,7 +1674,7 @@ export async function renderStaffReportsView(host, ctx) {
           <col style="width:7.5%">
         </colgroup>
       `;
-      const tbodyHtml = `<tbody>${rows.length ? rows.map((r, idx) => buildMealRowHtml(r, startNumber + idx)).join('') : `<tr><td colspan="${7 + mData.window.dayMeta.length}" class="empty">Tidak ada data staff.</td></tr>`}</tbody>`;
+      const tbodyHtml = `<tbody>${rows.length ? rows.map((r, idx) => buildMealRowHtml(r, startNumber + idx, mealColMeta)).join('') : `<tr><td colspan="${7 + mData.window.dayMeta.length}" class="empty">Tidak ada data staff.</td></tr>`}</tbody>`;
       const tfootHtml = deptObj ? `
         <tfoot>
           <tr>
@@ -1585,11 +1695,20 @@ export async function renderStaffReportsView(host, ctx) {
               <th>No</th>
               <th class="l">Nama</th>
               <th>NIK</th>
-              ${mData.window.dayMeta.map(m => `
-                <th class="${m.isSunday ? 'stf-col-sun' : ''}">
+              ${mData.window.dayMeta.map(m => {
+                const isSunOrHol = Boolean(
+                  m.isSunday ||
+                  m.isHoliday ||
+                  m.isOffDay ||
+                  mealColMeta.holSet.has(m.dateStr) ||
+                  mealColMeta.offColDates.has(m.dateStr)
+                );
+                return `
+                <th class="${isSunOrHol ? 'stf-col-sun' : ''}">
                   ${esc(m.dayShort)}<br><small>${String(m.dayNum).padStart(2, '0')}/${String(m.monthNum).padStart(2, '0')}</small>
                 </th>
-              `).join('')}
+              `;
+              }).join('')}
               <th class="num">Total Hari</th>
               <th class="num">Uang Makan</th>
               <th class="num">Ekstra Meal OT</th>
@@ -1630,7 +1749,7 @@ export async function renderStaffReportsView(host, ctx) {
             <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE</span>: ${esc(mCtx.mealRep.window.label)}</div>
             <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">DEPARTEMEN</span>: ${esc(deptObj.department)}</div>
           </div>
-          ${buildStaffMealDeptPrintBlockHtml(deptObj, mCtx.mealRep.window.dayMeta, { showDeptHeader: false })}
+          ${buildStaffMealDeptPrintBlockHtml(deptObj, mCtx.mealRep.window.dayMeta, { showDeptHeader: false, settings: state.settings })}
           ${renderTwoSignatoriesHtml(stfSig, loc, mCtx.mealRep.window.endDate)}
         </div>
       `;

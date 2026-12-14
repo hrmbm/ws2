@@ -809,3 +809,48 @@ export function calculateEkstraMeal(overtimeHours = 0, settingsOrAttCfg = DEFAUL
   if (blocks === 2) return first2h + second2h;
   return first2h + second2h + (blocks - 2) * next2h;
 }
+
+export function calculateEkstraMealUnits(day = {}, settingsOrAttCfg = DEFAULT_OPS_SETTINGS) {
+  if (!day || typeof day !== 'object') return 0;
+  const att = settingsOrAttCfg?.attendance
+    ? normalizeOpsSettings(settingsOrAttCfg).attendance
+    : {
+        ...DEFAULT_OPS_SETTINGS.attendance,
+        ...(settingsOrAttCfg && typeof settingsOrAttCfg === 'object' ? settingsOrAttCfg : {})
+      };
+  if (att.ekstraMealEnabled === false) return 0;
+  const codeUp = String(day.attCode ?? day.code ?? '').trim().toUpperCase();
+  if (day.isOffDay || day.isSunday || day.isHoliday || codeUp === 'OFF') return 0;
+  const amt = Math.round(Number(day.ekstraMealAmount || 0));
+  if (amt <= 0) return 0;
+
+  const minHours = Math.max(0.5, Number(att.ekstraMealMinHours ?? 2) || 2);
+  const ot = Number(day.overtimeHours);
+  if (Number.isFinite(ot) && ot >= minHours - 1e-9) {
+    return Math.max(1, 1 + Math.floor((ot - minHours + 1e-9) / 2));
+  }
+
+  const first2h = Math.max(1, Math.round(Number(att.ekstraMealFirst2hAmount ?? 6000)));
+  const second2h = Math.max(1, Math.round(Number(att.ekstraMealSecond2hAmount ?? 8000)));
+  const next2h = Math.max(1, Math.round(Number(att.ekstraMealNext2hAmount ?? 10000)));
+  if (amt <= first2h) return 1;
+  if (amt <= first2h + second2h) return 2;
+  return 2 + Math.max(1, Math.round((amt - first2h - second2h) / next2h));
+}
+
+export function formatStaffMealCellBadge(day = {}, settingsOrAttCfg = DEFAULT_OPS_SETTINGS) {
+  if (!day || typeof day !== 'object') return '-';
+  const codeRaw = String(day.attCode ?? day.code ?? '').trim();
+  const codeUp = codeRaw.toUpperCase();
+  if (day.isOffDay || day.isSunday || day.isHoliday || codeUp === 'OFF') {
+    return 'OFF';
+  }
+  const exUnits = calculateEkstraMealUnits(day, settingsOrAttCfg);
+  const hasUm = Boolean(day.eligible);
+  if (hasUm && exUnits > 0) return `UM + Ex ${exUnits}`;
+  if (hasUm) return 'UM';
+  if (exUnits > 0) return `Ex ${exUnits}`;
+  if (day.check_in || day.check_out) return '-';
+  return codeRaw || '-';
+}
+

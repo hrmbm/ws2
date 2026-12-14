@@ -4,7 +4,9 @@ import {
   STAFF_ATTENDANCE_CODE_ORDER,
   DEFAULT_STAFF_CODEBOOK,
   normalizeOpsSettings,
-  calculateEkstraMeal
+  calculateEkstraMeal,
+  calculateEkstraMealUnits,
+  formatStaffMealCellBadge
 } from './ops-settings-logic.js';
 import {
   normalizeCompanyEntity,
@@ -21,7 +23,9 @@ export {
   normalizeHomeBase,
   isEmployeeActive,
   STAFF_ATTENDANCE_CODE_ORDER,
-  DEFAULT_STAFF_CODEBOOK
+  DEFAULT_STAFF_CODEBOOK,
+  calculateEkstraMealUnits,
+  formatStaffMealCellBadge
 };
 
 export function normKey(v = '') {
@@ -2053,6 +2057,7 @@ export function processStaffAttendancePeriod({
       const isHoliday = cal?.day_type === 'HOLIDAY' || cal?.day_type === 'CUTI_BERSAMA';
       const isScheduledHolidayWork = holidayScheduleSet.has(`${nikKey}|${dateStr}`);
       const isOffDay = isWeekend || (isHoliday && !isScheduledHolidayWork);
+      meta.isHoliday = Boolean(meta.isHoliday || isHoliday);
 
       const schedule = resolveStaffWorkSchedule(emp, dateStr, cfg);
       const ev = eventMap.get(`${nikKey}|${dateStr}`);
@@ -2191,29 +2196,33 @@ export function processStaffAttendancePeriod({
         counts[finalCode]++;
       }
 
-      const mealResolution = resolveStaffDayMealEligibility({
-        employee: emp,
-        workDate: dateStr,
-        dow: meta.dow,
-        isOffDay,
-        attCode: finalCode,
-        checkIn,
-        checkOut,
-        arrivalEval,
-        departureEval,
-        mealOverride,
-        settings: cfg
-      });
-      const staffOtHours = computeStaffDayOvertimeHours({
-        isOffDay,
-        isSaturday: schedule.isSaturday,
-        checkIn,
-        checkOut,
-        scheduleEnd: schedule.endTime
-      });
+      const mealResolution = isOffDay || finalCode === 'OFF'
+        ? { eligible: false, overridden: false, amount: 0, reason: 'Libur' }
+        : resolveStaffDayMealEligibility({
+            employee: emp,
+            workDate: dateStr,
+            dow: meta.dow,
+            isOffDay,
+            attCode: finalCode,
+            checkIn,
+            checkOut,
+            arrivalEval,
+            departureEval,
+            mealOverride,
+            settings: cfg
+          });
+      const staffOtHours = isOffDay || finalCode === 'OFF'
+        ? 0
+        : computeStaffDayOvertimeHours({
+            isOffDay,
+            isSaturday: schedule.isSaturday,
+            checkIn,
+            checkOut,
+            scheduleEnd: schedule.endTime
+          });
       const exBlocksEkstra = mealEx?.mode === 'none' && !mealEx.includeEkstraMeal;
       const hasCompletePunchForOt = attCfg.mealRequireCheckout === false || Boolean(checkIn && checkOut);
-      const ekstraMealAmount = !exBlocksEkstra && hasCompletePunchForOt && (['H', 'T', 'PA'].includes(finalCode) || (isOffDay && checkIn && checkOut))
+      const ekstraMealAmount = !isOffDay && finalCode !== 'OFF' && !exBlocksEkstra && hasCompletePunchForOt && ['H', 'T', 'PA'].includes(finalCode)
         ? calculateEkstraMeal(staffOtHours, cfg)
         : 0;
 
@@ -2370,6 +2379,9 @@ export function processStaffMealAllowanceReport({
       const isHoliday = cal?.day_type === 'HOLIDAY' || cal?.day_type === 'CUTI_BERSAMA';
       const isScheduledHolidayWork = holidayScheduleSet.has(`${nikKey}|${dateStr}`);
       const isOffDay = isWeekend || (isHoliday && !isScheduledHolidayWork);
+      meta.isSunday = meta.dow === 0;
+      meta.isHoliday = Boolean(meta.isHoliday || isHoliday);
+      meta.isOffDay = Boolean(meta.isOffDay || isOffDay);
 
       const schedule = resolveStaffWorkSchedule(emp, dateStr, cfg);
       const ev = eventMap.get(`${nikKey}|${dateStr}`);
@@ -2441,6 +2453,10 @@ export function processStaffMealAllowanceReport({
       if (emp.join_date && dateStr < emp.join_date) {
         eligible = false;
         reason = 'Belum bergabung';
+      } else if (isOffDay || attCode === 'OFF') {
+        eligible = false;
+        amount = 0;
+        reason = 'Libur';
       } else {
         const res = resolveStaffDayMealEligibility({
           employee: emp,
@@ -2461,7 +2477,7 @@ export function processStaffMealAllowanceReport({
         amount = res.amount;
       }
 
-      const staffOtHours = emp.join_date && dateStr < emp.join_date
+      const staffOtHours = (emp.join_date && dateStr < emp.join_date) || isOffDay || attCode === 'OFF'
         ? 0
         : computeStaffDayOvertimeHours({
             isOffDay,
@@ -2472,10 +2488,12 @@ export function processStaffMealAllowanceReport({
           });
       const exBlocksEkstra = mealEx?.mode === 'none' && !mealEx.includeEkstraMeal;
       const hasCompletePunchForOt = attCfg.mealRequireCheckout === false || Boolean(checkIn && checkOut);
-      const canGetOtMeal = !exBlocksEkstra &&
+      const canGetOtMeal = !isOffDay &&
+        attCode !== 'OFF' &&
+        !exBlocksEkstra &&
         hasCompletePunchForOt &&
         !(emp.join_date && dateStr < emp.join_date) &&
-        !['S', 'I', 'A', 'CT', 'CI', 'PC', 'DS'].includes(attCode);
+        !['S', 'I', 'A', 'CT', 'CI', 'PC', 'DS', 'L', 'OFF'].includes(attCode);
       const ekstraMealAmount = canGetOtMeal ? calculateEkstraMeal(staffOtHours, cfg) : 0;
 
       if (eligible) {
@@ -2496,6 +2514,8 @@ export function processStaffMealAllowanceReport({
         dayShort: meta.dayShort,
         dayNum: meta.dayNum,
         dow: meta.dow,
+        isSunday: meta.dow === 0,
+        isHoliday,
         isOffDay,
         check_in: checkIn,
         check_out: checkOut,
