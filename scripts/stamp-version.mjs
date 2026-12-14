@@ -30,7 +30,9 @@ function collectFiles() {
     const absDir = path.join(ROOT, relDir);
     if (!fs.existsSync(absDir)) return;
     for (const item of fs.readdirSync(absDir, { withFileTypes: true })) {
-      if (item.isFile() && exts.has(path.extname(item.name).toLowerCase())) {
+      if (item.isDirectory()) {
+        scanDir(path.join(relDir, item.name), exts);
+      } else if (item.isFile() && exts.has(path.extname(item.name).toLowerCase())) {
         out.push(path.join(absDir, item.name));
       }
     }

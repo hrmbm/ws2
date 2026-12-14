@@ -18,11 +18,15 @@ import {
   isEmployeeExcludedFromMeal,
   normalizeLeaveDbStatus,
   normalizeUuidOrNull,
-  reconcileAnnualLeaveRecords
+  reconcileAnnualLeaveRecords,
+  processStaffAttendancePeriod,
+  countPendingStaffForSelectedDate
 } from '../attendance-logic.js?v=20261124-hrga-workspace-22';
 import {
   normalizeCompanyEntity,
   getLocalTodayIso,
+  getLocalCurrentMonthKey,
+  getCurrentDriverHalfPeriod,
   isEmployeeActive
 } from '../workspace-logic.js?v=20261124-hrga-workspace-22';
 import {
@@ -1009,7 +1013,12 @@ export async function fetchFreshLiveOpsState(sb, domain = 'all', baseState = nul
         if (Array.isArray(bundle.rawEvents)) state.rawEvents = bundle.rawEvents;
         if (bundle.rawEventStats && typeof bundle.rawEventStats === 'object') {
           state.rawEventStats = bundle.rawEventStats;
-        } else if (targetDomain === 'all' || targetDomain === 'attendance') {
+        } else if (bundle.rawEventCount !== undefined || bundle.readyEventCount !== undefined) {
+          state.rawEventStats = {
+            rawEventCount: Number(bundle.rawEventCount || 0),
+            readyEventCount: Number(bundle.readyEventCount || 0)
+          };
+        } else if (targetDomain === 'all' || targetDomain === 'attendance' || targetDomain === 'attendance_upload') {
           state.rawEventStats = null;
         }
         if (Array.isArray(bundle.staffReviews)) state.staffReviews = bundle.staffReviews;
@@ -1426,6 +1435,91 @@ export async function syncPcLeaveAdjustmentsBatch(ctx, state, changes = []) {
       await ctx.supabase.from('employee_leave_balances').upsert(noIdUpserts, { onConflict: 'employee_no,period_label' });
     } catch {}
   }
+}
+
+export async function getDashboardModuleSummary(ctx) {
+  const currentMonthKey = getLocalCurrentMonthKey();
+  if (!ctx?.isDemoMode && ctx?.supabase && !ctx?.forceClientSummary && !opsStateCacheAt) {
+    try {
+      const rpcRes = await safeRpcCall(ctx.supabase, 'get_workspace_dashboard_bundle', { p_month: currentMonthKey });
+      if (!rpcRes?.error && rpcRes?.data?.opsSummary) {
+        return rpcRes.data.opsSummary;
+      }
+    } catch {
+      // Fall back to client computation below if RPC is unavailable
+    }
+  }
+  const [
+    state,
+    { getEligibleDrivers, reconcileDriverSchedulesAndAttendance },
+    { buildPurchasePlanSuggestions }
+  ] = await Promise.all([
+    loadOpsState(ctx),
+    loadDriverLogicModule(),
+    loadStationeryLogicModule()
+  ]);
+  const staffFocusDate = getLocalTodayIso();
+  const staffPeriodKey = getStaffPayrollPeriodKeyForDate(staffFocusDate, state.settings);
+  const currentHalfPeriod = getCurrentDriverHalfPeriod();
+  const allEmployees = getAllKnownEmployees(ctx);
+  const staffEmployees = getStaffEmployeesList(ctx, state.settings, 'ALL', false);
+  const computedStaff = processStaffAttendancePeriod({
+    periodKey: staffPeriodKey,
+    employees: staffEmployees,
+    rawEvents: state.rawEvents,
+    calendarDays: state.calendarDays,
+    holidaySchedules: state.conditionalHolidays,
+    leaveBalances: state.cutiBalances,
+    existingReviews: state.staffReviews,
+    mealOverrides: state.staffMealOverrides || [],
+    settings: state.settings
+  });
+  const staffPendingSelectedDate = countPendingStaffForSelectedDate({
+    summaries: computedStaff.summaries,
+    focusDate: staffFocusDate
+  });
+
+  const eligibleDrivers = getEligibleDrivers(allEmployees, state.settings);
+  const recDrivers = reconcileDriverSchedulesAndAttendance({
+    monthKey: currentMonthKey,
+    halfPeriod: currentHalfPeriod,
+    drivers: eligibleDrivers,
+    schedules: state.driverSchedules,
+    rawEvents: state.rawEvents,
+    reconciliations: state.driverReconciliations || [],
+    calendarDays: state.calendarDays,
+    settings: state.settings
+  });
+
+  const vehicleUnits = new Set(
+    (state.driverSchedules || [])
+      .map(s => String(s.vehicle_no || '').trim())
+      .filter(Boolean)
+  );
+
+  const atkPlan = buildPurchasePlanSuggestions({
+    items: state.stationeryItems,
+    ledger: state.stationeryMovements,
+    purchasePeriod: state.settings.stationery.purchaseHorizon || '1w',
+    settings: state.settings
+  });
+  const atkNeedBuyCount = atkPlan.rows.filter(r => r.deficit > 0).length;
+  const atkDraftCount = (state.stationeryPrDrafts || []).filter(
+    d => String(d?.status || 'draft').trim().toLowerCase() !== 'posted'
+  ).length;
+
+  return {
+    staffCount: staffEmployees.length,
+    staffPendingSelectedDate,
+    staffFocusDate,
+    driverCount: eligibleDrivers.length,
+    driverAnomalyCount: recDrivers.anomalies.length,
+    vehicleCount: vehicleUnits.size,
+    vehicleScheduleCount: (state.driverSchedules || []).length,
+    atkItemCount: (state.stationeryItems || []).length,
+    atkNeedBuyCount,
+    atkDraftCount
+  };
 }
 
 export { DEFAULT_OPS_SETTINGS, DEFAULT_WEEKDAY_OVERTIME_TARIFF, DEFAULT_HOLIDAY_OVERTIME_TARIFF, STAFF_ATTENDANCE_CODE_ORDER, DEFAULT_STAFF_CODEBOOK, consolidateCrossSourceEvents };

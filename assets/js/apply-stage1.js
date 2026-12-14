@@ -736,7 +736,7 @@ form?.addEventListener('submit', async e => {
 try {
   const cacheMod = await import(`./cache.js?v=${BUILD}`).catch(() => null);
   if (cacheMod?.checkCandidatePortalUpdate) {
-    await cacheMod.checkCandidatePortalUpdate({
+    void cacheMod.checkCandidatePortalUpdate({
       currentBuild: BUILD,
       apiVersionUrl: new URL('../../api/version', import.meta.url).href,
       staticVersionUrl: new URL('../../version.json', import.meta.url).href

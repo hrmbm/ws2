@@ -7,8 +7,8 @@
     "dev": "node server.js",
     "start": "node server.js",
     "vendor:build": "node scripts/build-vendor.mjs",
-    "build": "node --check server.js && node --check sw.js && node --check assets/js/admin.js && node --check assets/js/ops-views.js && node --check assets/js/workspace-logic.js",
-    "lint": "node --check server.js && node --check sw.js && node --check assets/js/admin.js && node --check assets/js/ops-views.js && node --check assets/js/common.js"
+    "build": "esbuild server.js sw.js assets/js/*.js assets/js/views/*.js --format=esm --outdir=/tmp/hrga-build-check --log-level=error && rm -rf /tmp/hrga-build-check && node --check server.js && node --check sw.js && node --check assets/js/admin.js && node --check assets/js/ops-views.js && node --check assets/js/workspace-logic.js",
+    "lint": "node --check server.js && node --check sw.js && node --check assets/js/common.js && for f in assets/js/*.js assets/js/views/*.js scripts/*.mjs; do node --check \"$f\" || exit 1; done"
   },
   "dependencies": {
     "express": "^5.3.0",

@@ -989,7 +989,7 @@ function getRowCellValues(row) {
 function getOrCreateTableFilterState(table) {
   let state = tableFilterStateMap.get(table);
   if (!state) {
-    state = { filters: new Map() };
+    state = { filters: new Map(), hasEverFiltered: false };
     tableFilterStateMap.set(table, state);
   }
   return state;
@@ -1015,19 +1015,26 @@ export function applyActiveTableFilters(table) {
   if (!body) return;
 
   const hasFilters = Boolean(filters && filters.size > 0);
-  if (hasFilters && typeof body._flushChunks === 'function') {
-    body._flushChunks();
-  }
-
-  const existingNotice = body.querySelector(':scope > tr.th-filter-empty-row');
   if (!hasFilters) {
+    if (!state?.hasEverFiltered) {
+      return;
+    }
+    const existingNotice = body.querySelector(':scope > tr.th-filter-empty-row');
     if (existingNotice) existingNotice.remove();
     for (let i = 0; i < body.rows.length; i++) {
       body.rows[i].classList.remove('th-filter-hidden-row');
     }
+    state.hasEverFiltered = false;
     syncTableHeaderFilterBadges(table);
     return;
   }
+
+  state.hasEverFiltered = true;
+  if (typeof body._flushChunks === 'function') {
+    body._flushChunks();
+  }
+
+  const existingNotice = body.querySelector(':scope > tr.th-filter-empty-row');
 
   const activeEntries = [...filters.entries()];
   let dataCount = 0;

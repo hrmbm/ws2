@@ -50,21 +50,11 @@ import {
   formatDmyDash,
   isRootAdminAccount,
   maskPin,
-  LEAD_IMPORT_HEADERS,
-  LEAD_IMPORT_SAMPLE_ROW,
-  parseLeadImportRows,
-  CANDIDATE_IMPORT_HEADERS,
-  CANDIDATE_IMPORT_SAMPLE_ROW,
-  parseCandidateImportRows,
-  DISC_IMPORT_HEADERS,
-  DISC_IMPORT_SAMPLE_ROW,
-  parseDiscImportRows,
   buildTrackingExportRows,
   buildConclusionExportRows,
   buildWorkspaceIndexes,
   getMemoizedDiscResult,
   paginateRows,
-  preserveCaretCurrencyValue,
   stripAddressTypePrefix,
   findStage1LeadById,
   deleteStage1LeadRemote,
@@ -108,31 +98,19 @@ function bindSafeModalClose(modal, onClose, { closeOnBackdrop = false } = {}) {
   return keyHandler;
 }
 import {
-  CONTRACT_DOCUMENTS,
-  CONTRACT_TEMPLATE_PLACEHOLDERS,
   DEFAULT_CONTRACT_SETTINGS,
-  adjustSignatureSpacingInHtml,
   buildContractWorkspaceQueue,
   buildDashboardAttentionItems,
-  determineRequiredContractDocuments,
-  extractContractTemplateParts,
   normalizeContractTemplateOverrides,
   normalizeSalaryTier,
   getContractPackageInfo,
   parseNumericCurrency,
   computeNextDocSequence,
   buildDirectContractSyncPayloads,
-  applyContractCancellationRollback,
-  formatContractCode,
-  rebuildContractTemplateHtml,
-  scopeMasterEditorCss
+  applyContractCancellationRollback
 } from './contract-logic.js?v=20261124-hrga-workspace-22';
 import {
-  DISTRICTS_BY_CITY,
   APPLY_INFO_SOURCES,
-  FORM_INFO_SOURCES,
-  QUESTION_TYPES,
-  RECOMMENDATION_THRESHOLD,
   DEFAULT_VACANCIES,
   DEFAULT_RECRUITMENT_SCORING_CONFIG,
   normalizeVacancy,
@@ -140,27 +118,11 @@ import {
   normalizeRecruitmentScoringConfig,
   extractActivePositionNames,
   normalizeDistrictToken,
-  calculateVacancyMaxScore,
-  questionMaxPossibleScore,
-  recalculateLeadScore,
-  RECRUIT_VACANCY_IMPORT_HEADERS,
-  RECRUIT_QUESTION_IMPORT_HEADERS,
-  RECRUIT_CITY_REF_HEADERS,
-  buildDistrictReferenceRows,
-  buildRecruitmentExportSheets,
-  parseRecruitmentImportRows,
-  buildShareUrl
+  recalculateLeadScore
 } from './vacancy-logic.js?v=20261124-hrga-workspace-22';
 import {
-  APPLY_CUSTOM_FIELD_TYPES,
-  FORM_CUSTOM_FIELD_TYPES,
   DEFAULT_APPLY_SCHEMA,
   DEFAULT_STAGE2_SCHEMA,
-  MANDATORY_APPLY_IDS,
-  MANDATORY_STAGE2_FIELDS,
-  MANDATORY_STAGE2_SECTIONS,
-  STEP_SECTION_DEFAULTS,
-  STAGE2_SECTION_META,
   normalizeApplySchema,
   normalizeStage2Schema
 } from './form-schema.js?v=20261124-hrga-workspace-22';
@@ -248,6 +210,15 @@ const loadOpsViewsModule = () => (opsViewsPromise ??= import('./ops-views.js?v=2
   opsViewsModuleRef = mod;
   return mod;
 }));
+
+let adminContractSettingsPromise = null;
+const loadAdminContractSettingsModule = () => (adminContractSettingsPromise ??= import('./views/admin-contract-settings.js?v=20261124-hrga-workspace-22'));
+
+let adminSystemImportPromise = null;
+const loadAdminSystemImportModule = () => (adminSystemImportPromise ??= import('./views/admin-system-import.js?v=20261124-hrga-workspace-22'));
+
+let adminRecruitmentSettingsPromise = null;
+const loadAdminRecruitmentSettingsModule = () => (adminRecruitmentSettingsPromise ??= import('./views/admin-recruitment-settings.js?v=20261124-hrga-workspace-22'));
 
 let hrmsSyncLogicPromise = null;
 const loadHrmsSyncLogicModule = () => (hrmsSyncLogicPromise ??= import('./hrms-sync-logic.js?v=20261124-hrga-workspace-22'));
@@ -1026,6 +997,31 @@ async function syncWorkspaceSliceCache(targetSlices = null) {
     }
   }
   return ok;
+}
+
+function invalidateWorkspaceSlices(sliceNames = [], { invalidateContractWorkspace = false } = {}) {
+  const targets = Array.isArray(sliceNames) && sliceNames.length ? sliceNames : [];
+  if (!targets.length) return Promise.resolve(false);
+  const deleteKeys = [WORKSPACE_SLICE_KEYS.meta];
+  for (const name of targets) {
+    loadedSlices.delete(name);
+    delete lastSavedSliceSigs[name];
+    if (WORKSPACE_SLICE_KEYS[name]) {
+      deleteKeys.push(WORKSPACE_SLICE_KEYS[name]);
+    }
+    if (name === 'applicants') {
+      applicantsHydrationLevel = 'none';
+    }
+  }
+  lastDataFetchedAt = 0;
+  lastWatermarks = null;
+  dashboardBundleSnapshot = null;
+  dashboardBundleFetchedAt = 0;
+  bumpDataRevision();
+  if (invalidateContractWorkspace) {
+    contractWorkspaceLoaded = false;
+  }
+  return cacheDeleteMany(deleteKeys).catch(() => {});
 }
 
 function invalidateDataCache() {
@@ -5661,7 +5657,7 @@ function renderEmployees() {
           const { error } = await supabase.from('employees').upsert(batch, { onConflict: 'employee_no' });
           if (error) throw error;
         }
-        invalidateDataCache();
+        invalidateWorkspaceSlices(['employees']);
         say(`${normalizedRows.length} employee records imported into Employee Directory.`);
         await loadView('employees', true);
       }
@@ -5700,7 +5696,7 @@ function renderEmployees() {
             };
           });
           workspaceIndexesCache = null;
-          invalidateDataCache();
+          invalidateWorkspaceSlices(['employees']);
           return employees;
         }
 
@@ -5804,13 +5800,13 @@ function renderEmployees() {
         if (Array.isArray(syncedRows)) {
           employees = syncedRows;
         }
-        invalidateDataCache();
+        invalidateWorkspaceSlices(['employees']);
         workspaceIndexesCache = null;
         return employees;
       },
       onCompleted: async ({ summaryText }) => {
         if (summaryText) say(summaryText);
-        invalidateDataCache();
+        invalidateWorkspaceSlices(['employees']);
         workspaceIndexesCache = null;
         if (isDemoMode || !supabase) {
           renderEmployees();
@@ -5908,7 +5904,7 @@ async function openEmployeeEditor(employee = null, applicant = null) {
         }
         say('Employee record saved to Employee Directory.');
       }
-      invalidateDataCache();
+      invalidateWorkspaceSlices(['employees', 'applicants']);
       await loadView('employees', true);
     }
   });
@@ -5944,14 +5940,14 @@ function bindEmployeeEdit() {
       try {
         if (isDemoMode || !supabase) {
           employees = employees.filter(e => e.id !== employee.id);
-          invalidateDataCache();
+          invalidateWorkspaceSlices(['employees']);
           say(`Deleted employee ${employee.full_name || employee.employee_no || ''}.`);
           renderEmployees();
         } else {
           const { error } = await supabase.from('employees').delete().eq('id', employee.id);
           if (error) throw error;
           employees = employees.filter(e => e.id !== employee.id);
-          invalidateDataCache();
+          invalidateWorkspaceSlices(['employees']);
           say(`Deleted employee ${employee.full_name || employee.employee_no || ''}.`);
           await loadView('employees', true);
         }
@@ -6301,7 +6297,7 @@ async function syncPrintedContractToDirectory(queueKey) {
 
   printedContractsMap.set(queueKey, { ...printed, syncedAt: nowIso });
   savePrintedContractsMap();
-  invalidateDataCache();
+  invalidateWorkspaceSlices(['employees', 'interviews', 'applicants'], { invalidateContractWorkspace: true });
   return historyEntry;
 }
 
@@ -6356,7 +6352,7 @@ async function cancelAppliedContract(historyId) {
     }).eq('id', entry.id);
     if (error) throw error;
   }
-  invalidateDataCache();
+  invalidateWorkspaceSlices(['employees', 'interviews', 'applicants'], { invalidateContractWorkspace: true });
 }
 
 function getActiveUmkThreshold() {
@@ -6446,10 +6442,6 @@ async function openPkwtForRecord(record) {
   }
 }
 
-function formatIdrShort(amount) {
-  const n = parseNumericCurrency(amount);
-  return n > 0 ? `Rp ${n.toLocaleString('id-ID')}` : 'Not Set';
-}
 
 async function renderContractsView() {
   await loadContractWorkspaceState(false);
@@ -6604,10 +6596,6 @@ async function renderContractsView() {
   applyFilter();
 }
 
-function formatDigitsId(n) {
-  const num = parseNumericCurrency(n);
-  return num > 0 ? num.toLocaleString('id-ID') : '';
-}
 
 /* ============================================================================
  * SYSTEM SETTINGS -> CONTRACT SETTINGS (A. PKWT & B. Contract Cancellation)
@@ -6631,1456 +6619,60 @@ async function saveContractTemplateOverridesState(nextOverrides) {
 }
 
 async function renderContractSettings() {
-  await loadContractWorkspaceState(false);
-  const s = { ...DEFAULT_CONTRACT_SETTINGS, ...contractSettings };
-  let activeTemplateOverrides = normalizeContractTemplateOverrides(s.templateOverrides || {});
-  let activeDocKey = CONTRACT_DOCUMENTS[0].key;
-  let editorViewMode = 'visual';
-  const baseHtmlCache = new Map();
-
-  const historyRowsHtml = contractHistory.length
-    ? contractHistory.map(h => {
-        const isCancelled = h.status === 'cancelled';
-        const hPkg = getContractPackageInfo(h.salaryTier || '', h.salary, s.currUmkAmount);
-        const hPkgText = hPkg.meetsUmk
-          ? `${hPkg.packageLabel} (UMK / Diatas UMK)`
-          : `${hPkg.packageLabel} · ${formatIdrShort(h.salary)}`;
-        return `<tr>
-          <td><b>${esc(h.fullName)}</b><small class="table-subline">${esc(h.employeeNik || '—')}</small></td>
-          <td style="font-family:var(--font-mono)">${esc(h.contractNumber || '—')}</td>
-          <td>${esc(h.position || '—')}<small class="table-subline">${esc(hPkgText)}</small></td>
-          <td data-sort-value="${esc(h.contractStartDate || '')}">${esc(formatDmyDash(h.contractStartDate))} → ${esc(formatDmyDash(h.contractEndDate))}</td>
-          <td>${esc(h.appliedBy || 'Administrator')}<small class="table-subline">${esc(idDate(h.appliedAt))}</small></td>
-          <td><span class="status-pill ${isCancelled ? 'gray' : 'green'}">${isCancelled ? 'Cancelled' : 'Applied'}</span></td>
-          <td>${isCancelled
-            ? `<small class="subtle">Reverted${h.cancelledAt ? ` (${esc(idDate(h.cancelledAt))})` : ''}</small>`
-            : `<button type="button" class="icon-btn danger" data-cancel-history="${esc(h.id)}">Cancel Contract</button>`}</td>
-        </tr>`;
-      }).join('')
-    : emptyRow(7, 'No applied contract records yet');
-
-  content.innerHTML = `<div class="system-settings-grid">
-    <section class="panel">
-      <div class="panel-head">
-        <h3>A. PKWT</h3>
-        <span class="status-pill blue">System Defaults</span>
-      </div>
-      <div style="padding:20px">
-        <form id="contract-settings-form">
-          <div class="contract-settings-form">
-            <label>Previous Year UMK Year
-              <input class="input" type="number" name="prevUmkYear" min="2020" max="2040" value="${esc(s.prevUmkYear)}" required>
-            </label>
-            <label>Previous Year UMK Amount (IDR)
-              <input class="input" type="text" inputmode="numeric" name="prevUmkAmount" value="${esc(formatDigitsId(s.prevUmkAmount))}" required>
-            </label>
-            <label>Current Year UMK Year
-              <input class="input" type="number" name="currUmkYear" min="2020" max="2040" value="${esc(s.currUmkYear)}" required>
-            </label>
-            <label>Current Year UMK Amount (IDR)
-              <input class="input" type="text" inputmode="numeric" name="currUmkAmount" value="${esc(formatDigitsId(s.currUmkAmount))}" required>
-            </label>
-            <label>Payday Date (Day of Month)
-              <input class="input" type="number" name="paydayDay" min="1" max="31" value="${esc(s.paydayDay)}" required>
-            </label>
-            <label>Signing City
-              <input class="input" type="text" name="signingCity" maxlength="60" value="${esc(s.signingCity)}" required>
-            </label>
-            <label>Company Representative Signer Name
-              <input class="input" type="text" name="hrName" maxlength="100" value="${esc(s.hrName)}" required>
-            </label>
-            <label>Company Representative Signer Title
-              <input class="input" type="text" name="hrSignatureTitle" maxlength="100" value="${esc(s.hrSignatureTitle)}" required>
-            </label>
-            <label>Governor Decree No. (UMK Basis)
-              <input class="input" type="text" name="governorDecreeNo" maxlength="80" value="${esc(s.governorDecreeNo)}" required>
-            </label>
-            <label>Weekday Overtime Rate (IDR)
-              <input class="input" type="text" inputmode="numeric" name="overtimeWeekdayRate" value="${esc(formatDigitsId(s.overtimeWeekdayRate))}" required>
-            </label>
-            <label>Holiday Overtime Rate (IDR)
-              <input class="input" type="text" inputmode="numeric" name="overtimeHolidayRate" value="${esc(formatDigitsId(s.overtimeHolidayRate))}" required>
-            </label>
-            <label>Last Issued Sequence No.
-              <input class="input" type="number" name="lastDocSequence" min="0" value="${esc(s.lastDocSequence || 0)}">
-            </label>
-          </div>
-          <div class="contract-settings-actions">
-            <button type="submit" class="btn btn-primary" id="save-contract-settings">Save PKWT Settings</button>
-          </div>
-        </form>
-      </div>
-    </section>
-
-    <section class="panel table-panel">
-      <div class="panel-head">
-        <h3>B. Contract Cancellation</h3>
-        <span class="status-pill gray">${contractHistory.filter(h => h.status === 'applied').length} active</span>
-      </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>EMPLOYEE</th>
-              <th>CONTRACT NO.</th>
-              <th>POSITION &amp; PACKAGE</th>
-              <th>PERIOD</th>
-              <th>APPLIED BY</th>
-              <th>STATUS</th>
-              <th>ACTIONS</th>
-            </tr>
-          </thead>
-          <tbody>${historyRowsHtml}</tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel contract-master-editor" style="grid-column:1 / -1">
-      <div class="panel-head">
-        <div>
-          <h3>C. Master Contract Template Editor (PKWT &amp; PB)</h3>
-        </div>
-        <span id="cme-status-pill" class="status-pill gray">Loading…</span>
-      </div>
-      <div class="cme-body">
-        <div class="cme-doc-tabs" id="cme-doc-tabs" role="tablist">
-          ${CONTRACT_DOCUMENTS.map(doc => `
-            <button type="button" role="tab" class="cme-doc-tab ${doc.key === activeDocKey ? 'active' : ''}" data-cme-doc="${esc(doc.key)}">
-              <span>${esc(doc.shortTitle)}</span>
-              ${activeTemplateOverrides[doc.key] ? '<span class="cme-custom-dot" title="Custom Master">●</span>' : ''}
-            </button>
-          `).join('')}
-        </div>
-
-        <div class="cme-toolbar" id="cme-toolbar">
-          <div class="cme-tool-group">
-            <button type="button" class="icon-btn" data-cme-cmd="undo" title="Undo (Ctrl+Z)">↶ Undo</button>
-            <button type="button" class="icon-btn" data-cme-cmd="redo" title="Redo (Ctrl+Y)">↷ Redo</button>
-          </div>
-          <div class="cme-tool-group">
-            <button type="button" class="icon-btn" data-cme-cmd="bold" title="Bold"><b>B</b></button>
-            <button type="button" class="icon-btn" data-cme-cmd="italic" title="Italic"><i>I</i></button>
-            <button type="button" class="icon-btn" data-cme-cmd="underline" title="Underline"><u>U</u></button>
-          </div>
-          <div class="cme-tool-group">
-            <button type="button" class="icon-btn" data-cme-cmd="justifyLeft" title="Rata Kiri">Left</button>
-            <button type="button" class="icon-btn" data-cme-cmd="justifyCenter" title="Rata Tengah">Center</button>
-            <button type="button" class="icon-btn" data-cme-cmd="justifyRight" title="Rata Kanan">Right</button>
-            <button type="button" class="icon-btn" data-cme-cmd="justifyFull" title="Rata Kiri-Kanan">Justify</button>
-          </div>
-          <div class="cme-tool-group">
-            <button type="button" class="icon-btn" data-cme-cmd="insertOrderedList" title="Numbered List">1. List</button>
-            <button type="button" class="icon-btn" data-cme-cmd="insertUnorderedList" title="Bulleted List">• List</button>
-          </div>
-          <div class="cme-tool-group">
-            <button type="button" class="icon-btn" id="cme-insert-enter" title="Tambah Enter / Baris Baru di posisi kursor">+ Enter (Paragraf)</button>
-            <button type="button" class="icon-btn" id="cme-sig-add-enter" title="Tambah Enter sebelum blok tanda tangan">+ Enter (TTD)</button>
-            <button type="button" class="icon-btn" id="cme-sig-rem-enter" title="Kurangi Enter sebelum blok tanda tangan">− Enter (TTD)</button>
-            <button type="button" class="icon-btn" id="cme-sig-box-plus" title="Perlebar tinggi ruang tanda tangan (+18px)">+ Ruang TTD</button>
-            <button type="button" class="icon-btn" id="cme-sig-box-minus" title="Perkecil tinggi ruang tanda tangan (-18px)">− Ruang TTD</button>
-          </div>
-          <div class="cme-tool-group">
-            <select id="cme-placeholder-select" class="select cme-placeholder-select" aria-label="Insert Placeholder">
-              <option value="">+ Sisipkan Placeholder…</option>
-              ${CONTRACT_TEMPLATE_PLACEHOLDERS.map(p => `<option value="${esc(p.token)}">${esc(p.label)} (${esc(p.token)})</option>`).join('')}
-            </select>
-            <button type="button" class="icon-btn" id="cme-toggle-mode">HTML Source</button>
-          </div>
-          <div class="cme-tool-actions">
-            <button type="button" class="btn btn-secondary btn-xs" id="cme-reset-doc">Reset to Default</button>
-            <button type="button" class="btn btn-primary btn-xs" id="cme-save-doc">Save Master Template</button>
-          </div>
-        </div>
-
-        <div class="cme-stage-wrap">
-          <style id="cme-scoped-style"></style>
-          <div id="cme-wysiwyg-stage" class="cme-wysiwyg-stage" contenteditable="true" spellcheck="false"></div>
-          <textarea id="cme-html-source" class="cme-source-textarea hidden" spellcheck="false" aria-label="HTML Template Source"></textarea>
-        </div>
-      </div>
-    </section>
-  </div>`;
-
-  const form = $('#contract-settings-form');
-  ['prevUmkAmount', 'currUmkAmount', 'overtimeWeekdayRate', 'overtimeHolidayRate'].forEach(field => {
-    const input = form.elements[field];
-    if (!input) return;
-    input.addEventListener('input', () => {
-      const { formatted, caretPos } = preserveCaretCurrencyValue(input.value, input.selectionStart);
-      if (input.value !== formatted) input.value = formatted;
-      if (typeof input.setSelectionRange === 'function') {
-        try { input.setSelectionRange(caretPos, caretPos); } catch {}
-      }
-    });
-  });
-
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    const btn = $('#save-contract-settings');
-    btn.disabled = true;
-    btn.textContent = 'Saving…';
-    try {
-      await saveContractSettingsState({
-        prevUmkYear: Number(form.elements.prevUmkYear.value) || DEFAULT_CONTRACT_SETTINGS.prevUmkYear,
-        prevUmkAmount: parseNumericCurrency(form.elements.prevUmkAmount.value),
-        currUmkYear: Number(form.elements.currUmkYear.value) || DEFAULT_CONTRACT_SETTINGS.currUmkYear,
-        currUmkAmount: parseNumericCurrency(form.elements.currUmkAmount.value),
-        paydayDay: Math.min(31, Math.max(1, Number(form.elements.paydayDay.value) || 10)),
-        signingCity: form.elements.signingCity.value.trim() || 'Pasuruan',
-        hrName: form.elements.hrName.value.trim() || DEFAULT_CONTRACT_SETTINGS.hrName,
-        hrSignatureTitle: form.elements.hrSignatureTitle.value.trim() || DEFAULT_CONTRACT_SETTINGS.hrSignatureTitle,
-        governorDecreeNo: form.elements.governorDecreeNo.value.trim() || DEFAULT_CONTRACT_SETTINGS.governorDecreeNo,
-        overtimeWeekdayRate: parseNumericCurrency(form.elements.overtimeWeekdayRate.value),
-        overtimeHolidayRate: parseNumericCurrency(form.elements.overtimeHolidayRate.value),
-        lastDocSequence: Math.max(0, Number(form.elements.lastDocSequence.value) || 0)
-      });
-      say('PKWT settings saved.');
-    } catch (err) {
-      say(formatAppError(err, 'Failed to save PKWT settings.'));
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Save PKWT Settings';
-    }
-  });
-
-  $$('[data-cancel-history]').forEach(btn => btn.addEventListener('click', async () => {
-    const entry = contractHistory.find(h => h.id === btn.dataset.cancelHistory);
-    if (!entry) return;
-    const { openConfirmDialog } = await loadAdminModalsModule();
-    const ok = await openConfirmDialog({
-      title: 'Cancel Applied Contract',
-      message: `Cancel contract ${entry.contractNumber} for ${entry.fullName} and revert Employee Directory data to its prior state?`,
-      confirmLabel: 'Cancel & Revert',
-      danger: true
-    });
-    if (!ok) return;
-    btn.disabled = true;
-    btn.textContent = 'Reverting…';
-    try {
-      await cancelAppliedContract(entry.id);
-      say(`Contract ${entry.contractNumber} cancelled and employee data reverted.`);
-      await renderContractSettings();
-    } catch (err) {
-      btn.disabled = false;
-      btn.textContent = 'Cancel Contract';
-      say(formatAppError(err, 'Failed to cancel contract.'));
-    }
-  }));
-
-  const stageEl = $('#cme-wysiwyg-stage');
-  const sourceEl = $('#cme-html-source');
-  const scopedStyleEl = $('#cme-scoped-style');
-  const statusPill = $('#cme-status-pill');
-  const modeBtn = $('#cme-toggle-mode');
-
-  const getActiveDocMeta = () => CONTRACT_DOCUMENTS.find(d => d.key === activeDocKey) || CONTRACT_DOCUMENTS[0];
-
-  const loadBaseTemplate = async docMeta => {
-    if (baseHtmlCache.has(docMeta.key)) return baseHtmlCache.get(docMeta.key);
-    const modalMod = await loadContractModalModule();
-    const html = await modalMod.loadDefaultContractTemplate(docMeta);
-    baseHtmlCache.set(docMeta.key, html);
-    return html;
-  };
-
-  const syncEditorTabsAndStatus = () => {
-    $$('[data-cme-doc]').forEach(btn => {
-      const k = btn.dataset.cmeDoc;
-      const isActive = k === activeDocKey;
-      btn.classList.toggle('active', isActive);
-      const docMeta = CONTRACT_DOCUMENTS.find(d => d.key === k);
-      btn.innerHTML = `<span>${esc(docMeta?.shortTitle || k)}</span>${activeTemplateOverrides[k] ? '<span class="cme-custom-dot" title="Custom Master">●</span>' : ''}`;
-    });
-    const isCustom = Boolean(activeTemplateOverrides[activeDocKey]);
-    if (statusPill) {
-      statusPill.className = `status-pill ${isCustom ? 'blue' : 'gray'}`;
-      statusPill.textContent = isCustom ? 'Custom Master Active' : 'Default Master';
-    }
-  };
-
-  const loadDocIntoEditor = async docKey => {
-    activeDocKey = docKey;
-    syncEditorTabsAndStatus();
-    const docMeta = getActiveDocMeta();
-    try {
-      const baseHtml = await loadBaseTemplate(docMeta);
-      const fullHtml = activeTemplateOverrides[docKey] || baseHtml;
-      const { styleCss, bodyHtml } = extractContractTemplateParts(fullHtml);
-      scopedStyleEl.textContent = `${scopeMasterEditorCss(styleCss, '#cme-wysiwyg-stage')}
-#cme-wysiwyg-stage .contract-sheet { height: auto !important; min-height: 12.40in !important; overflow: visible !important; margin: 0 auto 18px auto !important; }
-#cme-wysiwyg-stage .contract-editor-spacer { margin: 0 0 4px 0 !important; min-height: 14px !important; line-height: 1.35 !important; border-bottom: 1px dashed rgba(13,92,107,0.16); }`;
-      stageEl.innerHTML = bodyHtml.replace(/src="(\{\{logo_reholz_url\}\})"/gi, 'data-tpl-src="$1" src="./assets/img/logo-reholz-green.png"');
-      sourceEl.value = bodyHtml;
-    } catch (err) {
-      say(formatAppError(err, `Gagal memuat template ${docMeta.title}.`));
-    }
-  };
-
-  const getCurrentBodyHtml = () => (editorViewMode === 'source'
-    ? sourceEl.value
-    : stageEl.innerHTML.replace(/<img\b([^>]*?)\sdata-tpl-src="([^"]*)"([^>]*)>/gi, (_, pre, tplSrc, post) => {
-        const cleanedAttrs = `${pre}${post}`.replace(/\s+src="[^"]*"/gi, '');
-        return `<img${cleanedAttrs} src="${tplSrc}">`;
-      }));
-
-  const setCurrentBodyHtml = nextBodyHtml => {
-    stageEl.innerHTML = String(nextBodyHtml || '').replace(/src="(\{\{logo_reholz_url\}\})"/gi, 'data-tpl-src="$1" src="./assets/img/logo-reholz-green.png"');
-    sourceEl.value = nextBodyHtml;
-  };
-
-  await loadDocIntoEditor(activeDocKey);
-
-  $$('[data-cme-doc]').forEach(btn => btn.addEventListener('click', () => {
-    const k = btn.dataset.cmeDoc;
-    if (k && k !== activeDocKey) {
-      editorViewMode = 'visual';
-      stageEl.classList.remove('hidden');
-      sourceEl.classList.add('hidden');
-      if (modeBtn) modeBtn.textContent = 'HTML Source';
-      void loadDocIntoEditor(k);
-    }
-  }));
-
-  $$('[data-cme-cmd]').forEach(btn => btn.addEventListener('click', () => {
-    if (editorViewMode !== 'visual') return;
-    stageEl.focus();
-    try { document.execCommand(btn.dataset.cmeCmd, false, null); } catch {}
-  }));
-
-  $('#cme-insert-enter')?.addEventListener('click', () => {
-    if (editorViewMode === 'source') {
-      const pos = sourceEl.selectionStart ?? sourceEl.value.length;
-      const spacer = '<p class="contract-editor-spacer"><br></p>\n';
-      sourceEl.value = `${sourceEl.value.slice(0, pos)}${spacer}${sourceEl.value.slice(pos)}`;
-      return;
-    }
-    stageEl.focus();
-    try {
-      const ok = document.execCommand('insertHTML', false, '<p class="contract-editor-spacer"><br></p>');
-      if (!ok) document.execCommand('insertParagraph', false, null);
-    } catch {
-      const bodies = stageEl.querySelectorAll('.pkwt-page-body, .pb-page-body');
-      const target = bodies[bodies.length - 1] || stageEl;
-      const p = document.createElement('p');
-      p.className = 'contract-editor-spacer';
-      p.innerHTML = '<br>';
-      target.appendChild(p);
-    }
-  });
-
-  $('#cme-sig-add-enter')?.addEventListener('click', () => {
-    setCurrentBodyHtml(adjustSignatureSpacingInHtml(getCurrentBodyHtml(), 1));
-  });
-
-  $('#cme-sig-rem-enter')?.addEventListener('click', () => {
-    setCurrentBodyHtml(adjustSignatureSpacingInHtml(getCurrentBodyHtml(), -1));
-  });
-
-  const adjustSigBoxHeight = deltaPx => {
-    if (editorViewMode === 'source') {
-      stageEl.innerHTML = sourceEl.value;
-    }
-    const boxes = stageEl.querySelectorAll('.pkwt-sig-space, .pb-sig-space');
-    if (!boxes.length) {
-      say('Blok ruang tanda tangan tidak ditemukan di template ini.');
-      return;
-    }
-    let nextPx = 108;
-    boxes.forEach(box => {
-      const inlineH = parseInt(box.style.height || '', 10);
-      const curH = Number.isFinite(inlineH) ? inlineH : (box.offsetHeight || 108);
-      nextPx = Math.min(280, Math.max(36, curH + deltaPx));
-      box.style.height = `${nextPx}px`;
-    });
-    sourceEl.value = stageEl.innerHTML;
-    say(`Tinggi ruang tanda tangan disesuaikan menjadi ${nextPx}px.`);
-  };
-
-  $('#cme-sig-box-plus')?.addEventListener('click', () => adjustSigBoxHeight(18));
-  $('#cme-sig-box-minus')?.addEventListener('click', () => adjustSigBoxHeight(-18));
-
-  $('#cme-placeholder-select')?.addEventListener('change', e => {
-    const token = e.target.value;
-    if (!token) return;
-    if (editorViewMode === 'source') {
-      const pos = sourceEl.selectionStart ?? sourceEl.value.length;
-      sourceEl.value = `${sourceEl.value.slice(0, pos)}${token}${sourceEl.value.slice(pos)}`;
-    } else {
-      stageEl.focus();
-      try {
-        document.execCommand('insertText', false, token);
-      } catch {}
-    }
-    e.target.value = '';
-  });
-
-  modeBtn?.addEventListener('click', () => {
-    if (editorViewMode === 'visual') {
-      sourceEl.value = stageEl.innerHTML;
-      editorViewMode = 'source';
-      stageEl.classList.add('hidden');
-      sourceEl.classList.remove('hidden');
-      modeBtn.textContent = 'Visual Editor';
-    } else {
-      stageEl.innerHTML = sourceEl.value;
-      editorViewMode = 'visual';
-      sourceEl.classList.add('hidden');
-      stageEl.classList.remove('hidden');
-      modeBtn.textContent = 'HTML Source';
-    }
-  });
-
-  $('#cme-save-doc')?.addEventListener('click', async () => {
-    const saveBtn = $('#cme-save-doc');
-    const docMeta = getActiveDocMeta();
-    saveBtn.disabled = true;
-    saveBtn.textContent = 'Saving…';
-    try {
-      const baseHtml = await loadBaseTemplate(docMeta);
-      const rebuilt = rebuildContractTemplateHtml(baseHtml, getCurrentBodyHtml());
-      const nextOverrides = { ...activeTemplateOverrides, [docMeta.key]: rebuilt };
-      await saveContractTemplateOverridesState(nextOverrides);
-      activeTemplateOverrides = normalizeContractTemplateOverrides(nextOverrides);
-      syncEditorTabsAndStatus();
-      say(`Master template ${docMeta.title} berhasil disimpan.`);
-    } catch (err) {
-      say(formatAppError(err, `Gagal menyimpan template ${docMeta.title}.`));
-    } finally {
-      saveBtn.disabled = false;
-      saveBtn.textContent = 'Save Master Template';
-    }
-  });
-
-  $('#cme-reset-doc')?.addEventListener('click', async () => {
-    const docMeta = getActiveDocMeta();
-    const { openConfirmDialog } = await loadAdminModalsModule();
-    const ok = await openConfirmDialog({
-      title: 'Reset Master Template',
-      message: `Kembalikan template ${docMeta.title} ke format bawaan sistem? Semua perubahan paragraf dan spasi pada dokumen ini akan dihapus.`,
-      confirmLabel: 'Reset to Default',
-      danger: true
-    });
-    if (!ok) return;
-    try {
-      const nextOverrides = { ...activeTemplateOverrides };
-      delete nextOverrides[docMeta.key];
-      await saveContractTemplateOverridesState(nextOverrides);
-      activeTemplateOverrides = normalizeContractTemplateOverrides(nextOverrides);
-      editorViewMode = 'visual';
-      stageEl.classList.remove('hidden');
-      sourceEl.classList.add('hidden');
-      if (modeBtn) modeBtn.textContent = 'HTML Source';
-      await loadDocIntoEditor(docMeta.key);
-      say(`Master template ${docMeta.title} dikembalikan ke default.`);
-    } catch (err) {
-      say(formatAppError(err, `Gagal mereset template ${docMeta.title}.`));
-    }
+  const mod = await loadAdminContractSettingsModule();
+  await mod.renderContractSettingsView(content, {
+    loadContractWorkspaceState,
+    getContractSettings: () => contractSettings,
+    getContractHistory: () => contractHistory,
+    saveContractSettingsState,
+    cancelAppliedContract,
+    saveContractTemplateOverridesState,
+    loadAdminModalsModule,
+    loadContractModalModule,
+    say
   });
 }
 
 /* ============================================================================
  * SYSTEM SETTINGS -> DATA IMPORT (Candidate List & Lead Register XLSX/CSV)
  * ============================================================================ */
-function downloadCsvFile(headers, sampleRowOrRows, filename) {
-  const escapeCell = v => {
-    const s = String(v ?? '');
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const sampleList = Array.isArray(sampleRowOrRows) ? sampleRowOrRows : [sampleRowOrRows];
-  const csv = [
-    headers.map(escapeCell).join(','),
-    ...sampleList.map(row => headers.map(h => escapeCell(row?.[h] ?? '')).join(','))
-  ].join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function parseCsvTextToObjects(text) {
-  const rows = [];
-  let row = [];
-  let cell = '';
-  let inQuotes = false;
-  const clean = String(text || '').replace(/^\uFEFF/, '');
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean[i];
-    if (inQuotes) {
-      if (ch === '"' && clean[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        cell += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(cell);
-      cell = '';
-    } else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && clean[i + 1] === '\n') i++;
-      row.push(cell);
-      if (row.some(c => c.trim() !== '')) rows.push(row);
-      row = [];
-      cell = '';
-    } else {
-      cell += ch;
-    }
-  }
-  row.push(cell);
-  if (row.some(c => c.trim() !== '')) rows.push(row);
-  if (rows.length < 2) return [];
-  const headers = rows[0].map(h => String(h || '').trim());
-  return rows.slice(1).map(cols => {
-    const obj = {};
-    headers.forEach((h, idx) => {
-      if (h) obj[h] = cols[idx] ?? '';
-    });
-    return obj;
-  });
-}
-
-async function readSpreadsheetWorkbookSheets(file) {
-  if (/\.csv$/i.test(file.name)) {
-    const rows = parseCsvTextToObjects(await file.text());
-    return { sheetsByName: { Sheet1: rows }, firstSheetRows: rows };
-  }
-  const XLSX = await loadXlsxLib();
-  const buf = await file.arrayBuffer();
-  const wb = XLSX.read(buf, { type: 'array', cellDates: false });
-  if (!wb.SheetNames.length) throw new Error('No worksheet found in uploaded file.');
-  const sheetsByName = {};
-  for (const name of wb.SheetNames) {
-    sheetsByName[name] = XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: '' });
-  }
+function buildOpsCtx() {
   return {
-    sheetsByName,
-    firstSheetRows: sheetsByName[wb.SheetNames[0]] || []
-  };
-}
-
-async function readSpreadsheetFileObjects(file) {
-  const { firstSheetRows } = await readSpreadsheetWorkbookSheets(file);
-  return firstSheetRows;
-}
-
-async function downloadMultiSheetXlsx(sheets = [], filename = 'export.xlsx') {
-  try {
-    const XLSX = await loadXlsxLib();
-    const wb = XLSX.utils.book_new();
-    for (const sheet of sheets) {
-      const headers = Array.isArray(sheet.headers) ? sheet.headers : [];
-      const rows = Array.isArray(sheet.rows) && sheet.rows.length
-        ? sheet.rows
-        : (headers.length ? [Object.fromEntries(headers.map(h => [h, '']))] : []);
-      const ws = XLSX.utils.json_to_sheet(rows, headers.length ? { header: headers } : undefined);
-      if (headers.length) {
-        ws['!cols'] = headers.map(h => ({ wch: Math.min(44, Math.max(14, String(h).length + 4)) }));
-      }
-      XLSX.utils.book_append_sheet(wb, ws, String(sheet.name || 'Sheet').slice(0, 31));
-    }
-    XLSX.writeFile(wb, filename);
-    say(`Downloaded ${filename}.`);
-  } catch (err) {
-    say(formatAppError(err, 'Failed to generate XLSX file.'));
-  }
-}
-
-async function downloadSpreadsheetTemplateXlsx(headers, sampleRowOrRows, sheetName, filename) {
-  const sampleList = Array.isArray(sampleRowOrRows) ? sampleRowOrRows : [sampleRowOrRows];
-  await downloadMultiSheetXlsx([{ name: sheetName, headers, rows: sampleList }], filename);
-}
-
-async function renderSystemImport(opsCtx = null) {
-  const [stationeryMod, driverMod] = await Promise.all([
-    loadStationeryLogicModule(),
-    loadDriverLogicModule()
-  ]);
-  const {
-    STATIONERY_MASTER_IMPORT_HEADERS,
-    STATIONERY_MASTER_SAMPLE_ROW,
-    STATIONERY_MOVEMENT_IMPORT_HEADERS,
-    STATIONERY_MOVEMENT_SAMPLE_ROWS,
-    parseStationeryMasterImportRows,
-    parseStationeryMovementImportRows
-  } = stationeryMod;
-  const {
-    DRIVER_SCHEDULE_IMPORT_HEADERS,
-    DRIVER_SCHEDULE_IMPORT_SAMPLE_ROWS,
-    parseDriverScheduleImportRows
-  } = driverMod;
-
-  content.innerHTML = `<div class="import-cards-grid">
-    <section class="panel" id="card-import-recruitment">
-      <div class="panel-head">
-        <h3>/apply Vacancies, Scoring &amp; Branching Import</h3>
-        <span class="status-pill green">XLSX + Ref Kota/Kec</span>
-      </div>
-      <div class="import-card-body">
-        <div class="import-schema-chips">
-          ${RECRUIT_VACANCY_IMPORT_HEADERS.map(h => `<span class="import-schema-chip">${esc(h)}</span>`).join('')}
-          ${RECRUIT_QUESTION_IMPORT_HEADERS.slice(1).map(h => `<span class="import-schema-chip">${esc(h)}</span>`).join('')}
-          <span class="import-schema-chip">+ Sheet Ref_Kota_Kecamatan</span>
-        </div>
-        <div class="row-actions">
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-recruit-xlsx">Download Template XLSX (+ Ref Kota-Kecamatan) ↓</button>
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-recruit-export-xlsx">Export Config Aktif XLSX ↓</button>
-        </div>
-        <label class="confirm-box" style="margin:0">
-          <input type="checkbox" id="import-recruit-replace">
-          <span>Ganti seluruh daftar lowongan /apply (non-centang = gabung &amp; perbarui berdasarkan Position)</span>
-        </label>
-        <div class="import-drop-row">
-          <input id="import-recruit-file" class="input" type="file" accept=".xlsx,.xls,.csv">
-          <button type="button" class="btn btn-primary" id="import-recruit-submit" disabled>Import Vacancies</button>
-        </div>
-        <div id="import-recruit-preview" class="upload-preview-box hidden"></div>
-        <div id="import-recruit-warn" class="form-warning" role="status"></div>
-        <div id="import-recruit-error" class="form-error" role="alert"></div>
-      </div>
-    </section>
-
-    <section class="panel" id="card-import-driver-schedule">
-      <div class="panel-head">
-        <h3>Driver Manual Schedule Import</h3>
-        <span class="status-pill green">Driver / XLSX / CSV</span>
-      </div>
-      <div class="import-card-body">
-        <div class="import-schema-chips">
-          ${DRIVER_SCHEDULE_IMPORT_HEADERS.map(h => `<span class="import-schema-chip">${esc(h)}</span>`).join('')}
-          <span class="import-schema-chip">+ Sheet Ref_Daftar_Driver</span>
-        </div>
-        <div class="row-actions">
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-ds-xlsx">Download XLSX Template (+ Ref Driver) ↓</button>
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-ds-csv">Download CSV Template ↓</button>
-        </div>
-        <label class="confirm-box" style="margin:0">
-          <input type="checkbox" id="import-ds-replace">
-          <span>Timpa jadwal lama pada tanggal yang sama di file ini</span>
-        </label>
-        <div class="import-drop-row">
-          <input id="import-ds-file" class="input" type="file" accept=".xlsx,.xls,.csv">
-          <button type="button" class="btn btn-primary" id="import-ds-submit" disabled>Import Jadwal Driver</button>
-        </div>
-        <div id="import-ds-preview" class="upload-preview-box hidden"></div>
-        <div id="import-ds-result" class="upload-preview-box hidden"></div>
-        <div id="import-ds-warn" class="form-warning" role="status"></div>
-        <div id="import-ds-error" class="form-error" role="alert"></div>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h3>Candidate List Import</h3>
-        <span class="status-pill blue">XLSX / CSV</span>
-      </div>
-      <div class="import-card-body">
-        <details class="schema-details">
-          <summary>Lihat seluruh ${CANDIDATE_IMPORT_HEADERS.length} kolom Candidate List</summary>
-          <div class="import-schema-chips">
-            ${CANDIDATE_IMPORT_HEADERS.map(h => `<span class="import-schema-chip">${esc(h)}</span>`).join('')}
-          </div>
-        </details>
-        <div class="row-actions">
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-cand-xlsx">Download XLSX Template ↓</button>
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-cand-csv">Download CSV Template ↓</button>
-        </div>
-        <div class="import-drop-row">
-          <input id="import-cand-file" class="input" type="file" accept=".xlsx,.xls,.csv">
-          <button type="button" class="btn btn-primary" id="import-cand-submit" disabled>Import Candidates</button>
-        </div>
-        <div id="import-cand-preview" class="upload-preview-box hidden"></div>
-        <div id="import-cand-warn" class="form-warning" role="status"></div>
-        <div id="import-cand-error" class="form-error" role="alert"></div>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h3>Lead Register Import</h3>
-        <span class="status-pill blue">XLSX / CSV</span>
-      </div>
-      <div class="import-card-body">
-        <div class="import-schema-chips">
-          ${LEAD_IMPORT_HEADERS.map(h => `<span class="import-schema-chip">${esc(h)}</span>`).join('')}
-        </div>
-        <div class="row-actions">
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-lead-xlsx">Download XLSX Template ↓</button>
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-lead-csv">Download CSV Template ↓</button>
-        </div>
-        <div class="import-drop-row">
-          <input id="import-lead-file" class="input" type="file" accept=".xlsx,.xls,.csv">
-          <button type="button" class="btn btn-primary" id="import-lead-submit" disabled>Import Leads</button>
-        </div>
-        <div id="import-lead-preview" class="upload-preview-box hidden"></div>
-        <div id="import-lead-warn" class="form-warning" role="status"></div>
-        <div id="import-lead-error" class="form-error" role="alert"></div>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h3>DISC Assessment Import</h3>
-        <span class="status-pill blue">XLSX / CSV</span>
-      </div>
-      <div class="import-card-body">
-        <div class="import-schema-chips">
-          ${DISC_IMPORT_HEADERS.slice(0, 8).map(h => `<span class="import-schema-chip">${esc(h)}</span>`).join('')}
-          <span class="import-schema-chip">… Q24_P / Q24_K (${DISC_IMPORT_HEADERS.length} cols)</span>
-        </div>
-        <div class="row-actions">
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-disc-xlsx">Download XLSX Template ↓</button>
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-disc-csv">Download CSV Template ↓</button>
-        </div>
-        <div class="import-drop-row">
-          <input id="import-disc-file" class="input" type="file" accept=".xlsx,.xls,.csv">
-          <button type="button" class="btn btn-primary" id="import-disc-submit" disabled>Import DISC Results</button>
-        </div>
-        <div id="import-disc-preview" class="upload-preview-box hidden"></div>
-        <div id="import-disc-warn" class="form-warning" role="status"></div>
-        <div id="import-disc-error" class="form-error" role="alert"></div>
-      </div>
-    </section>
-
-    <section class="panel" id="card-import-atk-master">
-      <div class="panel-head">
-        <h3>ATK Master Item &amp; Stock Awal Import</h3>
-        <span class="status-pill green">ATK / XLSX / CSV</span>
-      </div>
-      <div class="import-card-body">
-        <div class="import-schema-chips">
-          ${STATIONERY_MASTER_IMPORT_HEADERS.map(h => `<span class="import-schema-chip">${esc(h)}</span>`).join('')}
-        </div>
-        <div class="row-actions">
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-atk-master-xlsx">Download XLSX Template ↓</button>
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-atk-master-csv">Download CSV Template ↓</button>
-        </div>
-        <label class="confirm-box" style="margin:0">
-          <input type="checkbox" id="import-atk-master-replace">
-          <span>Reset &amp; ganti seluruh Master ATK dan riwayat stok lama (mulai bersih dari file ini)</span>
-        </label>
-        <div class="import-drop-row">
-          <input id="import-atk-master-file" class="input" type="file" accept=".xlsx,.xls,.csv">
-          <button type="button" class="btn btn-primary" id="import-atk-master-submit" disabled>Import Master ATK</button>
-        </div>
-        <div id="import-atk-master-preview" class="upload-preview-box hidden"></div>
-        <div id="import-atk-master-result" class="upload-preview-box hidden"></div>
-        <div id="import-atk-master-warn" class="form-warning" role="status"></div>
-        <div id="import-atk-master-error" class="form-error" role="alert"></div>
-      </div>
-    </section>
-
-    <section class="panel" id="card-import-atk-movements">
-      <div class="panel-head">
-        <h3>ATK Stock Movement Import (Masuk / Keluar)</h3>
-        <span class="status-pill green">ATK / XLSX / CSV</span>
-      </div>
-      <div class="import-card-body">
-        <div class="import-schema-chips">
-          ${STATIONERY_MOVEMENT_IMPORT_HEADERS.map(h => `<span class="import-schema-chip">${esc(h)}</span>`).join('')}
-        </div>
-        <div class="row-actions">
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-atk-mv-xlsx">Download Sample XLSX ↓</button>
-          <button type="button" class="btn btn-secondary btn-xs" id="dl-atk-mv-csv">Download Sample CSV ↓</button>
-        </div>
-        <label class="confirm-box" style="margin:0">
-          <input type="checkbox" id="import-atk-mv-replace">
-          <span>Reset riwayat transaksi lama &amp; hitung ulang stok dari file ini</span>
-        </label>
-        <label class="confirm-box" style="margin:0">
-          <input type="checkbox" id="import-atk-mv-autoseed" checked>
-          <span>Auto sesuaikan Stock Awal jika histori Keluar melebihi saldo awal</span>
-        </label>
-        <div class="import-drop-row">
-          <input id="import-atk-mv-file" class="input" type="file" accept=".xlsx,.xls,.csv">
-          <button type="button" class="btn btn-primary" id="import-atk-mv-submit" disabled>Import Movement ATK</button>
-        </div>
-        <div id="import-atk-mv-preview" class="upload-preview-box hidden"></div>
-        <div id="import-atk-mv-result" class="upload-preview-box hidden"></div>
-        <div id="import-atk-mv-warn" class="form-warning" role="status"></div>
-        <div id="import-atk-mv-error" class="form-error" role="alert"></div>
-      </div>
-    </section>
-  </div>`;
-
-  $('#dl-cand-xlsx').addEventListener('click', () =>
-    downloadSpreadsheetTemplateXlsx(CANDIDATE_IMPORT_HEADERS, CANDIDATE_IMPORT_SAMPLE_ROW, 'Candidate List', 'Template_Candidate_List.xlsx')
-  );
-  $('#dl-cand-csv').addEventListener('click', () =>
-    downloadCsvFile(CANDIDATE_IMPORT_HEADERS, CANDIDATE_IMPORT_SAMPLE_ROW, 'Template_Candidate_List.csv')
-  );
-  $('#dl-lead-xlsx').addEventListener('click', () =>
-    downloadSpreadsheetTemplateXlsx(LEAD_IMPORT_HEADERS, LEAD_IMPORT_SAMPLE_ROW, 'Lead Register', 'Template_Lead_Register.xlsx')
-  );
-  $('#dl-lead-csv').addEventListener('click', () =>
-    downloadCsvFile(LEAD_IMPORT_HEADERS, LEAD_IMPORT_SAMPLE_ROW, 'Template_Lead_Register.csv')
-  );
-  $('#dl-disc-xlsx').addEventListener('click', () =>
-    downloadSpreadsheetTemplateXlsx(DISC_IMPORT_HEADERS, DISC_IMPORT_SAMPLE_ROW, 'DISC Assessment', 'Template_DISC_Assessment.xlsx')
-  );
-  $('#dl-disc-csv').addEventListener('click', () =>
-    downloadCsvFile(DISC_IMPORT_HEADERS, DISC_IMPORT_SAMPLE_ROW, 'Template_DISC_Assessment.csv')
-  );
-
-  let parsedCandidates = [];
-  const candFile = $('#import-cand-file');
-  const candSubmit = $('#import-cand-submit');
-  const candPreview = $('#import-cand-preview');
-  const candWarn = $('#import-cand-warn');
-  const candError = $('#import-cand-error');
-
-  candFile.addEventListener('change', async () => {
-    parsedCandidates = [];
-    candSubmit.disabled = true;
-    candWarn.textContent = '';
-    candError.textContent = '';
-    candPreview.classList.add('hidden');
-    const file = candFile.files?.[0];
-    if (!file) return;
-    try {
-      const raw = await readSpreadsheetFileObjects(file);
-      const { rows, errors } = parseCandidateImportRows(raw);
-      if (!rows.length) {
-        candError.textContent = errors.length ? errors.slice(0, 3).join(' ') : 'Tidak ada baris kandidat yang valid.';
-        return;
-      }
-      if (errors.length) {
-        candWarn.textContent = `${errors.length} baris dilewati saat membaca file (${errors.slice(0, 2).join('; ')}).`;
-      }
-      parsedCandidates = rows;
-      candSubmit.disabled = false;
-      candPreview.classList.remove('hidden');
-      candPreview.innerHTML = `<b>${rows.length} candidate row(s) ready</b><div style="margin-top:6px;max-height:140px;overflow:auto">${rows.slice(0, 8).map(r => `<div>• <b>${esc(r.full_name)}</b> (${esc(r.nik)}) — ${esc(r.position)}</div>`).join('')}${rows.length > 8 ? `<div>… and ${rows.length - 8} more</div>` : ''}</div>`;
-    } catch (err) {
-      candError.textContent = formatAppError(err, 'Gagal membaca file Candidate List.');
-    }
-  });
-
-  candSubmit.addEventListener('click', async () => {
-    if (!parsedCandidates.length) return;
-    candSubmit.disabled = true;
-    candSubmit.textContent = 'Importing…';
-    candWarn.textContent = '';
-    candError.textContent = '';
-    try {
-      const existingKeys = new Set(applicants.map(a => `${String(a.nik || '').trim()}|${String(a.position || '').trim().toLowerCase()}`));
-      const toInsert = parsedCandidates.filter(r => !existingKeys.has(`${r.nik}|${r.position.toLowerCase()}`));
-      const skipped = parsedCandidates.length - toInsert.length;
-
-      if (toInsert.length) {
-        if (isDemoMode || !supabase) {
-          const nowIso = new Date().toISOString();
-          const newRows = toInsert.map((r, idx) => ({
-            id: `app-imp-${Date.now()}-${idx}`,
-            ...r,
-            disc_submissions: [],
-            created_at: r.created_at || nowIso
-          }));
-          applicants = [...newRows, ...applicants];
-          bumpDataRevision();
-        } else {
-          for (let i = 0; i < toInsert.length; i += 100) {
-            const batch = toInsert.slice(i, i + 100);
-            const { error } = await supabase.from('applicants').insert(batch);
-            if (error) throw error;
-          }
-          await invalidateDataCache();
-          await fetchAndCacheFreshSnapshot();
-        }
-      }
-      parsedCandidates = [];
-      candFile.value = '';
-      candPreview.classList.add('hidden');
-      if (skipped) {
-        candWarn.textContent = `${skipped} data duplikat (NIK & posisi sudah ada) dilewati.`;
-      }
-      say(`Imported ${toInsert.length} candidate(s)${skipped ? ` (${skipped} duplicate skipped)` : ''}.`);
-    } catch (err) {
-      candError.textContent = formatAppError(err, 'Gagal mengimport data kandidat.');
-    } finally {
-      candSubmit.disabled = true;
-      candSubmit.textContent = 'Import Candidates';
-    }
-  });
-
-  let parsedLeads = [];
-  const leadFile = $('#import-lead-file');
-  const leadSubmit = $('#import-lead-submit');
-  const leadPreview = $('#import-lead-preview');
-  const leadWarn = $('#import-lead-warn');
-  const leadError = $('#import-lead-error');
-
-  leadFile.addEventListener('change', async () => {
-    parsedLeads = [];
-    leadSubmit.disabled = true;
-    leadWarn.textContent = '';
-    leadError.textContent = '';
-    leadPreview.classList.add('hidden');
-    const file = leadFile.files?.[0];
-    if (!file) return;
-    try {
-      const raw = await readSpreadsheetFileObjects(file);
-      const { rows, errors } = parseLeadImportRows(raw);
-      if (!rows.length) {
-        leadError.textContent = errors.length ? errors.slice(0, 3).join(' ') : 'Tidak ada baris Lead Register yang valid.';
-        return;
-      }
-      if (errors.length) {
-        leadWarn.textContent = `${errors.length} baris dilewati saat membaca file (${errors.slice(0, 2).join('; ')}).`;
-      }
-      parsedLeads = rows;
-      leadSubmit.disabled = false;
-      leadPreview.classList.remove('hidden');
-      leadPreview.innerHTML = `<b>${rows.length} lead row(s) ready</b><div style="margin-top:6px;max-height:140px;overflow:auto">${rows.slice(0, 8).map(r => `<div>• <b>${esc(r.full_name)}</b> — ${esc(r.position)} (${esc(r.source)})</div>`).join('')}${rows.length > 8 ? `<div>… and ${rows.length - 8} more</div>` : ''}</div>`;
-    } catch (err) {
-      leadError.textContent = formatAppError(err, 'Gagal membaca file Lead Register.');
-    }
-  });
-
-  leadSubmit.addEventListener('click', async () => {
-    if (!parsedLeads.length) return;
-    leadSubmit.disabled = true;
-    leadSubmit.textContent = 'Importing…';
-    leadWarn.textContent = '';
-    leadError.textContent = '';
-    try {
-      if (isDemoMode || !supabase) {
-        const nowIso = new Date().toISOString();
-        const newRows = parsedLeads.map((r, idx) => ({
-          id: `lead-imp-${Date.now()}-${idx}`,
-          ...r,
-          created_at: nowIso
-        }));
-        stage1Leads = [...newRows, ...stage1Leads];
-        bumpDataRevision();
-      } else {
-        for (let i = 0; i < parsedLeads.length; i += 100) {
-          const batch = parsedLeads.slice(i, i + 100);
-          const { error } = await supabase.from('candidate_stage1_applications').insert(batch);
-          if (error) throw error;
-        }
-        await invalidateDataCache();
-        await fetchAndCacheFreshSnapshot();
-      }
-      const importedCount = parsedLeads.length;
-      parsedLeads = [];
-      leadFile.value = '';
-      leadPreview.classList.add('hidden');
-      say(`Imported ${importedCount} lead record(s) into Lead Register.`);
-    } catch (err) {
-      leadError.textContent = formatAppError(err, 'Gagal mengimport Lead Register.');
-    } finally {
-      leadSubmit.disabled = true;
-      leadSubmit.textContent = 'Import Leads';
-    }
-  });
-
-  let parsedDiscRows = [];
-  const discFile = $('#import-disc-file');
-  const discSubmit = $('#import-disc-submit');
-  const discPreview = $('#import-disc-preview');
-  const discWarn = $('#import-disc-warn');
-  const discError = $('#import-disc-error');
-
-  discFile.addEventListener('change', async () => {
-    parsedDiscRows = [];
-    discSubmit.disabled = true;
-    discWarn.textContent = '';
-    discError.textContent = '';
-    discPreview.classList.add('hidden');
-    const file = discFile.files?.[0];
-    if (!file) return;
-    try {
-      const raw = await readSpreadsheetFileObjects(file);
-      const { rows, errors } = parseDiscImportRows(raw);
-      if (!rows.length) {
-        discError.textContent = errors.length ? errors.slice(0, 3).join(' ') : 'Tidak ada baris DISC assessment yang valid.';
-        return;
-      }
-      if (errors.length) {
-        discWarn.textContent = `${errors.length} baris dilewati saat membaca file (${errors.slice(0, 2).join('; ')}).`;
-      }
-      parsedDiscRows = rows;
-      discSubmit.disabled = false;
-      discPreview.classList.remove('hidden');
-      discPreview.innerHTML = `<b>${rows.length} DISC row(s) ready</b><div style="margin-top:6px;max-height:140px;overflow:auto">${rows.slice(0, 8).map(r => {
-        const matched = applicants.find(a => String(a.nik || '').replace(/\D/g, '') === r.nik);
-        return `<div>• <b>${esc(matched?.full_name || r.full_name || r.nik)}</b> (${esc(r.nik)}) — Dominant ${esc(r.result?.hurufDominan || '-')} ${matched ? '<span class="status-pill green">Matched</span>' : '<span class="status-pill gold">NIK not found</span>'}</div>`;
-      }).join('')}${rows.length > 8 ? `<div>… and ${rows.length - 8} more</div>` : ''}</div>`;
-    } catch (err) {
-      discError.textContent = formatAppError(err, 'Gagal membaca file DISC assessment.');
-    }
-  });
-
-  discSubmit.addEventListener('click', async () => {
-    if (!parsedDiscRows.length) return;
-    discSubmit.disabled = true;
-    discSubmit.textContent = 'Importing…';
-    discWarn.textContent = '';
-    discError.textContent = '';
-    try {
-      const appByNik = new Map();
-      applicants.forEach(a => {
-        const digits = String(a.nik || '').replace(/\D/g, '');
-        if (digits && !appByNik.has(digits)) appByNik.set(digits, a);
-      });
-
-      const unmatched = [];
-      const matchedPairs = [];
-      const nowIso = new Date().toISOString();
-
-      parsedDiscRows.forEach(row => {
-        const matchedApp = appByNik.get(row.nik);
-        if (!matchedApp) {
-          unmatched.push(row.nik);
-          return;
-        }
-        matchedPairs.push({ row, app: matchedApp });
-      });
-
-      if (!matchedPairs.length) {
-        throw new Error('Tidak ada NIK yang cocok dengan kandidat di Candidate List.');
-      }
-
-      if (isDemoMode || !supabase) {
-        const pairByAppId = new Map(matchedPairs.map(p => [p.app.id, p.row]));
-        applicants = applicants.map(a => {
-          const imported = pairByAppId.get(a.id);
-          if (!imported) return a;
-          return {
-            ...a,
-            stage: a.stage === 'application_submitted' ? 'disc_completed' : a.stage,
-            disc_submissions: [{
-              id: `disc-imp-${Date.now()}`,
-              applicant_id: a.id,
-              answers: imported.answers,
-              completed_at: imported.completed_at || nowIso
-            }]
-          };
-        });
-        bumpDataRevision();
-      } else {
-        const upsertRows = matchedPairs.map(({ row, app }) => ({
-          applicant_id: app.id,
-          answers: row.answers,
-          completed_at: row.completed_at || nowIso
-        }));
-        for (let i = 0; i < upsertRows.length; i += 100) {
-          const batch = upsertRows.slice(i, i + 100);
-          const { error } = await supabase.from('disc_submissions').upsert(batch, { onConflict: 'applicant_id' });
-          if (error) throw error;
-        }
-        const promoteIds = matchedPairs
-          .map(p => p.app)
-          .filter(a => a.stage === 'application_submitted')
-          .map(a => a.id);
-        if (promoteIds.length) {
-          await supabase.from('applicants')
-            .update({ stage: 'disc_completed', updated_at: nowIso })
-            .in('id', promoteIds);
-        }
-        await invalidateDataCache();
-        await fetchAndCacheFreshSnapshot();
-      }
-
-      const importedCount = matchedPairs.length;
-      parsedDiscRows = [];
-      discFile.value = '';
-      discPreview.classList.add('hidden');
-      if (unmatched.length) {
-        discWarn.textContent = `${unmatched.length} NIK belum terdaftar di Candidate List dilewati: ${unmatched.slice(0, 4).join(', ')}${unmatched.length > 4 ? '…' : ''}`;
-      }
-      say(`Imported ${importedCount} DISC assessment(s)${unmatched.length ? ` (${unmatched.length} unmatched NIK skipped)` : ''}.`);
-    } catch (err) {
-      discError.textContent = formatAppError(err, 'Gagal mengimport hasil DISC assessment.');
-    } finally {
-      discSubmit.disabled = true;
-      discSubmit.textContent = 'Import DISC Results';
-    }
-  });
-
-  // ---- Card 4: ATK Master Item & Stock Awal Import ----
-  const resolvedOpsCtx = opsCtx || {
     isDemoMode,
     supabase,
     profile: currentAdminProfile,
-    getEmployees: () => employees
+    getEmployees: () => employees,
+    getLastDelta: () => lastEmployeeDelta,
+    setLastDelta: d => { lastEmployeeDelta = d; },
+    getHrmsConfig: loadHrmsConnectorConfig,
+    onSaveHrmsConfig: saveHrmsConnectorConfig,
+    onHrmsConfigUpdated: cfg => { hrmsConnectorConfig = cfg; }
   };
+}
 
-  $('#dl-atk-master-xlsx').addEventListener('click', () =>
-    downloadSpreadsheetTemplateXlsx(STATIONERY_MASTER_IMPORT_HEADERS, STATIONERY_MASTER_SAMPLE_ROW, 'Master ATK', 'Template_ATK_Master_Item.xlsx')
-  );
-  $('#dl-atk-master-csv').addEventListener('click', () =>
-    downloadCsvFile(STATIONERY_MASTER_IMPORT_HEADERS, STATIONERY_MASTER_SAMPLE_ROW, 'Template_ATK_Master_Item.csv')
-  );
-
-  let rawAtkMasterRows = [];
-  const atkMasterFile = $('#import-atk-master-file');
-  const atkMasterSubmit = $('#import-atk-master-submit');
-  const atkMasterPreview = $('#import-atk-master-preview');
-  const atkMasterResult = $('#import-atk-master-result');
-  const atkMasterWarn = $('#import-atk-master-warn');
-  const atkMasterError = $('#import-atk-master-error');
-  const atkMasterReplace = $('#import-atk-master-replace');
-
-  atkMasterFile.addEventListener('change', async () => {
-    rawAtkMasterRows = [];
-    atkMasterSubmit.disabled = true;
-    atkMasterWarn.textContent = '';
-    atkMasterError.textContent = '';
-    atkMasterPreview.classList.add('hidden');
-    atkMasterResult.classList.add('hidden');
-    const file = atkMasterFile.files?.[0];
-    if (!file) return;
-    try {
-      const raw = await readSpreadsheetFileObjects(file);
-      const { rows, errors } = parseStationeryMasterImportRows(raw);
-      if (!rows.length) {
-        atkMasterError.textContent = errors.length ? errors.slice(0, 3).join(' ') : 'Tidak ada baris Master Item ATK yang valid.';
-        return;
-      }
-      if (errors.length) {
-        atkMasterWarn.textContent = `${errors.length} baris dilewati saat membaca file (${errors.slice(0, 2).join('; ')}).`;
-      }
-      rawAtkMasterRows = raw;
-      atkMasterSubmit.disabled = false;
-      atkMasterPreview.classList.remove('hidden');
-      atkMasterPreview.innerHTML = `<b>${rows.length} master item ATK siap diimport</b><div style="margin-top:6px;max-height:140px;overflow:auto">${rows.slice(0, 8).map(r => `<div>• <code>${esc(r.raw_code || 'AUTO')}</code> <b>${esc(r.item_name)}</b> — Saldo Awal: ${r.opening_stock} ${esc(r.unit)} · 1 ${esc(r.purchase_unit)} = ${r.conversion_qty || 1} ${esc(r.unit)} · Kapasitas: ${r.warehouse_capacity > 0 ? `${r.warehouse_capacity} ${esc(r.unit)}` : 'Tak Terbatas'}</div>`).join('')}${rows.length > 8 ? `<div>… dan ${rows.length - 8} item lainnya</div>` : ''}</div>`;
-    } catch (err) {
-      atkMasterError.textContent = formatAppError(err, 'Gagal membaca file Master ATK.');
-    }
-  });
-
-  atkMasterSubmit.addEventListener('click', async () => {
-    if (!rawAtkMasterRows.length) return;
-    atkMasterSubmit.disabled = true;
-    atkMasterSubmit.textContent = 'Importing…';
-    atkMasterWarn.textContent = '';
-    atkMasterError.textContent = '';
-    atkMasterResult.classList.add('hidden');
-    try {
-      const mod = await loadOpsViewsModule();
-      const res = await mod.importStationeryMasterAction(resolvedOpsCtx, {
-        rawRows: rawAtkMasterRows,
-        replaceExisting: Boolean(atkMasterReplace?.checked)
-      });
-      rawAtkMasterRows = [];
-      atkMasterFile.value = '';
-      atkMasterPreview.classList.add('hidden');
-      atkMasterResult.classList.remove('hidden');
-      atkMasterResult.innerHTML = `
-        <b>Berhasil import ${res.parsedCount} Master Item ATK</b> (${res.insertedCount} baru, ${res.updatedCount} diperbarui).
-        <div class="row-actions" style="margin-top:8px">
-          <button type="button" class="btn btn-secondary btn-xs" data-jump-view="stationeryMaterials">Buka Material Management →</button>
-          <button type="button" class="btn btn-secondary btn-xs" data-jump-view="stationeryStock">Buka Report ATK →</button>
-        </div>`;
-      atkMasterResult.querySelectorAll('[data-jump-view]').forEach(b => b.addEventListener('click', () => loadView(b.dataset.jumpView)));
-      if (res.errors?.length) {
-        atkMasterWarn.textContent = `${res.errors.length} baris dilewati (${res.errors.slice(0, 2).join('; ')}).`;
-      }
-      say(`Master Item ATK berhasil diimport (${res.insertedCount} baru, ${res.updatedCount} diperbarui).`);
-    } catch (err) {
-      atkMasterError.textContent = formatAppError(err, 'Gagal mengimport Master ATK.');
-      atkMasterSubmit.disabled = false;
-    } finally {
-      if (!rawAtkMasterRows.length) atkMasterSubmit.disabled = true;
-      atkMasterSubmit.textContent = 'Import Master ATK';
-    }
-  });
-
-  // ---- Card 5: ATK Stock Movement Import (Barang Masuk / Keluar) ----
-  $('#dl-atk-mv-xlsx').addEventListener('click', () =>
-    downloadSpreadsheetTemplateXlsx(STATIONERY_MOVEMENT_IMPORT_HEADERS, STATIONERY_MOVEMENT_SAMPLE_ROWS, 'Stock Movement', 'Template_ATK_Stock_Movement.xlsx')
-  );
-  $('#dl-atk-mv-csv').addEventListener('click', () =>
-    downloadCsvFile(STATIONERY_MOVEMENT_IMPORT_HEADERS, STATIONERY_MOVEMENT_SAMPLE_ROWS, 'Template_ATK_Stock_Movement.csv')
-  );
-
-  let rawAtkMvRows = [];
-  const atkMvFile = $('#import-atk-mv-file');
-  const atkMvSubmit = $('#import-atk-mv-submit');
-  const atkMvPreview = $('#import-atk-mv-preview');
-  const atkMvResult = $('#import-atk-mv-result');
-  const atkMvWarn = $('#import-atk-mv-warn');
-  const atkMvError = $('#import-atk-mv-error');
-  const atkMvReplace = $('#import-atk-mv-replace');
-  const atkMvAutoseed = $('#import-atk-mv-autoseed');
-
-  atkMvFile.addEventListener('change', async () => {
-    rawAtkMvRows = [];
-    atkMvSubmit.disabled = true;
-    atkMvWarn.textContent = '';
-    atkMvError.textContent = '';
-    atkMvPreview.classList.add('hidden');
-    atkMvResult.classList.add('hidden');
-    const file = atkMvFile.files?.[0];
-    if (!file) return;
-    try {
-      const raw = await readSpreadsheetFileObjects(file);
-      const { rows, errors } = parseStationeryMovementImportRows(raw);
-      if (!rows.length) {
-        atkMvError.textContent = errors.length ? errors.slice(0, 3).join(' ') : 'Tidak ada baris transaksi Stock Movement yang valid.';
-        return;
-      }
-      if (errors.length) {
-        atkMvWarn.textContent = `${errors.length} baris dilewati saat membaca file (${errors.slice(0, 2).join('; ')}).`;
-      }
-      rawAtkMvRows = raw;
-      atkMvSubmit.disabled = false;
-      const inRows = rows.filter(r => r.tx_type === 'IN');
-      const outRows = rows.filter(r => r.tx_type === 'OUT');
-      const totalInQty = inRows.reduce((s, r) => s + r.qty, 0);
-      const totalOutQty = outRows.reduce((s, r) => s + r.qty, 0);
-      const uniqueItems = new Set(rows.map(r => r.item_name));
-      const minDate = formatDmyDash(rows[0]?.tx_date, '-');
-      const maxDate = formatDmyDash(rows[rows.length - 1]?.tx_date, '-');
-
-      atkMvPreview.classList.remove('hidden');
-      atkMvPreview.innerHTML = `
-        <b>${rows.length} transaksi siap diimport</b> (${uniqueItems.size} jenis item · ${esc(minDate)} s/d ${esc(maxDate)})
-        <div style="margin-top:4px;font-size:12px">Masuk: <b>${inRows.length}</b> trx (${totalInQty} qty) · Keluar: <b>${outRows.length}</b> trx (${totalOutQty} qty)</div>
-        <div style="margin-top:6px;max-height:140px;overflow:auto">${rows.slice(0, 8).map(r => `<div>• ${esc(formatDmyDash(r.tx_date))} · <b>${r.tx_type === 'IN' ? 'Masuk' : 'Keluar'}</b> · ${esc(r.department)} · <b>${esc(r.item_name)}</b> (${r.qty} ${esc(r.unit || '')})</div>`).join('')}${rows.length > 8 ? `<div>… dan ${rows.length - 8} transaksi lainnya</div>` : ''}</div>`;
-    } catch (err) {
-      atkMvError.textContent = formatAppError(err, 'Gagal membaca file Stock Movement ATK.');
-    }
-  });
-
-  atkMvSubmit.addEventListener('click', async () => {
-    if (!rawAtkMvRows.length) return;
-    atkMvSubmit.disabled = true;
-    atkMvSubmit.textContent = 'Importing…';
-    atkMvWarn.textContent = '';
-    atkMvError.textContent = '';
-    atkMvResult.classList.add('hidden');
-    try {
-      const mod = await loadOpsViewsModule();
-      const res = await mod.importStationeryMovementsAction(resolvedOpsCtx, {
-        rawRows: rawAtkMvRows,
-        replaceLedger: Boolean(atkMvReplace?.checked),
-        autoSeedOpeningIfShort: Boolean(atkMvAutoseed?.checked ?? true)
-      });
-      rawAtkMvRows = [];
-      atkMvFile.value = '';
-      atkMvPreview.classList.add('hidden');
-      atkMvResult.classList.remove('hidden');
-      atkMvResult.innerHTML = `
-        <b>Berhasil import ${res.importedEntries.length} transaksi ATK</b> (${res.createdItemsCount} item baru dibuat${res.autoSeededCount ? `, ${res.autoSeededCount} Stock Awal disesuaikan otomatis` : ''}).
-        <div class="row-actions" style="margin-top:8px">
-          <button type="button" class="btn btn-secondary btn-xs" data-jump-view="stationeryStock">Buka Report ATK →</button>
-          <button type="button" class="btn btn-secondary btn-xs" data-jump-view="stationeryReports">Buka Purchase Plan Suggestion →</button>
-          <button type="button" class="btn btn-secondary btn-xs" data-jump-view="stationeryInput">Stock Movement Input →</button>
-        </div>`;
-      atkMvResult.querySelectorAll('[data-jump-view]').forEach(b => b.addEventListener('click', () => loadView(b.dataset.jumpView)));
-      if (res.errors?.length) {
-        atkMvWarn.textContent = `${res.errors.length} baris dilewati (${res.errors.slice(0, 2).join('; ')}).`;
-      }
-      say(`Berhasil import ${res.importedEntries.length} transaksi ATK.`);
-    } catch (err) {
-      atkMvError.textContent = formatAppError(err, 'Gagal mengimport transaksi Stock Movement ATK.');
-      atkMvSubmit.disabled = false;
-    } finally {
-      if (!rawAtkMvRows.length) atkMvSubmit.disabled = true;
-      atkMvSubmit.textContent = 'Import Movement ATK';
-    }
-  });
-
-  // ---- Card 6: Recruitment /apply Vacancies, Scoring & Branching Import ----
-  $('#dl-recruit-xlsx').addEventListener('click', async () => {
-    await loadRecruitmentConfig();
-    const sheets = buildRecruitmentExportSheets(recruitVacancies, DISTRICTS_BY_CITY);
-    await downloadMultiSheetXlsx([
-      { name: 'Vacancies', headers: RECRUIT_VACANCY_IMPORT_HEADERS, rows: sheets.vacancyRows },
-      { name: 'Questions', headers: RECRUIT_QUESTION_IMPORT_HEADERS, rows: sheets.questionRows },
-      { name: 'Ref_Kota_Kecamatan', headers: RECRUIT_CITY_REF_HEADERS, rows: sheets.districtRefRows }
-    ], 'Template_Apply_Vacancies_Scoring.xlsx');
-  });
-
-  $('#dl-recruit-export-xlsx').addEventListener('click', async () => {
-    await loadRecruitmentConfig();
-    const sheets = buildRecruitmentExportSheets(recruitVacancies, DISTRICTS_BY_CITY);
-    await downloadMultiSheetXlsx([
-      { name: 'Vacancies', headers: RECRUIT_VACANCY_IMPORT_HEADERS, rows: sheets.vacancyRows },
-      { name: 'Questions', headers: RECRUIT_QUESTION_IMPORT_HEADERS, rows: sheets.questionRows },
-      { name: 'Ref_Kota_Kecamatan', headers: RECRUIT_CITY_REF_HEADERS, rows: sheets.districtRefRows }
-    ], `Apply_Vacancies_Config_${new Date().toISOString().slice(0, 10)}.xlsx`);
-  });
-
-  let parsedRecruitVacancies = [];
-  const recFile = $('#import-recruit-file');
-  const recSubmit = $('#import-recruit-submit');
-  const recPreview = $('#import-recruit-preview');
-  const recWarn = $('#import-recruit-warn');
-  const recError = $('#import-recruit-error');
-  const recReplace = $('#import-recruit-replace');
-
-  recFile.addEventListener('change', async () => {
-    parsedRecruitVacancies = [];
-    recSubmit.disabled = true;
-    recWarn.textContent = '';
-    recError.textContent = '';
-    recPreview.classList.add('hidden');
-    const file = recFile.files?.[0];
-    if (!file) return;
-    try {
-      await loadRecruitmentConfig();
-      const { sheetsByName, firstSheetRows } = await readSpreadsheetWorkbookSheets(file);
-      const sheetNames = Object.keys(sheetsByName);
-      const vacKey = sheetNames.find(n => /^vacanc/i.test(n)) || sheetNames[0];
-      const qKey = sheetNames.find(n => /^question|^pertanyaan/i.test(n));
-      const { vacancies, errors, warnings } = parseRecruitmentImportRows(
-        sheetsByName[vacKey] || firstSheetRows,
-        qKey ? sheetsByName[qKey] : [],
-        recruitVacancies
-      );
-      if (!vacancies.length) {
-        recError.textContent = errors.length ? errors.slice(0, 3).join(' ') : 'Tidak ada lowongan yang valid dalam file.';
-        return;
-      }
-      const notes = [...(errors || []), ...(warnings || [])];
-      if (notes.length) {
-        recWarn.textContent = `${notes.length} catatan: ${notes.slice(0, 2).join('; ')}`;
-      }
-      parsedRecruitVacancies = vacancies;
-      recSubmit.disabled = false;
-      recPreview.classList.remove('hidden');
-      recPreview.innerHTML = `<b>${vacancies.length} posisi /apply siap diimport</b><div style="margin-top:6px;max-height:140px;overflow:auto">${vacancies.map(v => `<div>• <b>${esc(v.name)}</b> — ${v.primaryDistricts.length} lokasi utama · ${v.questions.length} pertanyaan (Max ${calculateVacancyMaxScore(v)} pts)</div>`).join('')}</div>`;
-    } catch (err) {
-      recError.textContent = formatAppError(err, 'Gagal membaca file konfigurasi /apply.');
-    }
-  });
-
-  recSubmit.addEventListener('click', async () => {
-    if (!parsedRecruitVacancies.length) return;
-    recSubmit.disabled = true;
-    recSubmit.textContent = 'Importing…';
-    recWarn.textContent = '';
-    recError.textContent = '';
-    try {
-      await loadRecruitmentConfig();
-      const replaceAll = Boolean(recReplace?.checked);
-      let nextList;
-      if (replaceAll) {
-        nextList = parsedRecruitVacancies;
-      } else {
-        const byName = new Map(recruitVacancies.map(v => [v.name.toLowerCase(), v]));
-        parsedRecruitVacancies.forEach(v => byName.set(v.name.toLowerCase(), v));
-        nextList = [...byName.values()];
-      }
-      await persistRecruitVacancies(nextList);
-      const count = parsedRecruitVacancies.length;
-      parsedRecruitVacancies = [];
-      recFile.value = '';
-      recPreview.classList.add('hidden');
-      say(`Berhasil import ${count} posisi /apply ke Recruitment Settings.`);
-    } catch (err) {
-      recError.textContent = formatAppError(err, 'Gagal mengimport konfigurasi /apply.');
-      recSubmit.disabled = false;
-    } finally {
-      if (!parsedRecruitVacancies.length) recSubmit.disabled = true;
-      recSubmit.textContent = 'Import Vacancies';
-    }
-  });
-
-  // ---- Card 7: Driver Manual Schedule Import ----
-  $('#dl-ds-xlsx').addEventListener('click', async () => {
-    const mod = await loadOpsViewsModule();
-    await mod.exportDriverScheduleTemplateXlsx(resolvedOpsCtx);
-    say('Downloaded Template_Jadwal_Driver.xlsx.');
-  });
-  $('#dl-ds-csv').addEventListener('click', () =>
-    downloadCsvFile(DRIVER_SCHEDULE_IMPORT_HEADERS, DRIVER_SCHEDULE_IMPORT_SAMPLE_ROWS, 'Template_Jadwal_Driver.csv')
-  );
-
-  let rawDsRows = [];
-  const dsFile = $('#import-ds-file');
-  const dsSubmit = $('#import-ds-submit');
-  const dsPreview = $('#import-ds-preview');
-  const dsResult = $('#import-ds-result');
-  const dsWarn = $('#import-ds-warn');
-  const dsError = $('#import-ds-error');
-  const dsReplace = $('#import-ds-replace');
-
-  dsFile.addEventListener('change', async () => {
-    rawDsRows = [];
-    dsSubmit.disabled = true;
-    dsWarn.textContent = '';
-    dsError.textContent = '';
-    dsPreview.classList.add('hidden');
-    dsResult.classList.add('hidden');
-    const file = dsFile.files?.[0];
-    if (!file) return;
-    try {
-      const mod = await loadOpsViewsModule();
-      const opsSettings = mod.getCachedOpsSettings ? mod.getCachedOpsSettings(resolvedOpsCtx) : {};
-      const { sheetsByName, firstSheetRows } = await readSpreadsheetWorkbookSheets(file);
-      const sheetNames = Object.keys(sheetsByName);
-      const dsKey = sheetNames.find(n => /^jadwal|^driver_sched|^schedule/i.test(n)) || sheetNames[0];
-      const raw = sheetsByName[dsKey] || firstSheetRows;
-      const { rows: schedules, errors, warnings, conflicts } = parseDriverScheduleImportRows(raw, employees, opsSettings);
-      if (!schedules.length) {
-        dsError.textContent = errors.length ? errors.slice(0, 3).join(' ') : 'Tidak ada jadwal driver yang valid.';
-        return;
-      }
-      if (conflicts?.length) {
-        dsError.textContent = conflicts[0]?.message || 'Terdapat bentrok jam pada file jadwal driver.';
-        return;
-      }
-      const notes = [...errors, ...warnings];
-      if (notes.length) {
-        dsWarn.textContent = `${notes.length} catatan: ${notes.slice(0, 2).join('; ')}`;
-      }
-      rawDsRows = raw;
-      dsSubmit.disabled = false;
-      dsPreview.classList.remove('hidden');
-      dsPreview.innerHTML = `<b>${schedules.length} jadwal driver siap diimport</b><div style="margin-top:6px;max-height:140px;overflow:auto">${schedules.slice(0, 8).map(s => `<div>• ${esc(formatDmyDash(s.work_date))} · <b>${esc(s.driver_name)}</b> (${esc(s.section)}) · ${(s.activities || []).length} kegiatan</div>`).join('')}${schedules.length > 8 ? `<div>… dan ${schedules.length - 8} jadwal lainnya</div>` : ''}</div>`;
-    } catch (err) {
-      dsError.textContent = formatAppError(err, 'Gagal membaca file jadwal driver.');
-    }
-  });
-
-  dsSubmit.addEventListener('click', async () => {
-    if (!rawDsRows.length) return;
-    dsSubmit.disabled = true;
-    dsSubmit.textContent = 'Importing…';
-    dsWarn.textContent = '';
-    dsError.textContent = '';
-    dsResult.classList.add('hidden');
-    try {
-      const mod = await loadOpsViewsModule();
-      const res = await mod.importDriverScheduleAction(resolvedOpsCtx, {
-        rawRows: rawDsRows,
-        replaceExisting: Boolean(dsReplace?.checked)
-      });
-      rawDsRows = [];
-      dsFile.value = '';
-      dsPreview.classList.add('hidden');
-      dsResult.classList.remove('hidden');
-      dsResult.innerHTML = `
-        <b>Berhasil import ${res.importedCount} jadwal driver</b> (${res.activityCount || 0} kegiatan).
-        <div class="row-actions" style="margin-top:8px">
-          <button type="button" class="btn btn-secondary btn-xs" data-jump-view="attendanceDriverSchedule">Buka Manual Driver Schedules →</button>
-          <button type="button" class="btn btn-secondary btn-xs" data-jump-view="attendanceDriverReports">Buka Driver Reports →</button>
-        </div>`;
-      dsResult.querySelectorAll('[data-jump-view]').forEach(b => b.addEventListener('click', () => loadView(b.dataset.jumpView)));
-      if (res.errors?.length || res.warnings?.length) {
-        dsWarn.textContent = [...(res.errors || []), ...(res.warnings || [])].slice(0, 2).join('; ');
-      }
-      say(`Berhasil import ${res.importedCount} jadwal driver.`);
-    } catch (err) {
-      dsError.textContent = formatAppError(err, 'Gagal mengimport jadwal driver.');
-      dsSubmit.disabled = false;
-    } finally {
-      if (!rawDsRows.length) dsSubmit.disabled = true;
-      dsSubmit.textContent = 'Import Jadwal Driver';
-    }
-  });
+async function renderSystemImport(opsCtx = null) {
+  const mod = await loadAdminSystemImportModule();
+  await mod.renderSystemImportView(content, {
+    isDemoMode,
+    supabase,
+    loadXlsxLib,
+    loadStationeryLogicModule,
+    loadDriverLogicModule,
+    loadOpsViewsModule,
+    getApplicants: () => applicants,
+    setApplicants: next => { applicants = next; },
+    getStage1Leads: () => stage1Leads,
+    setStage1Leads: next => { stage1Leads = next; },
+    getEmployees: () => employees,
+    loadRecruitmentConfig,
+    getRecruitVacancies: () => recruitVacancies,
+    persistRecruitVacancies,
+    bumpDataRevision,
+    refreshWorkspaceSlices,
+    loadView,
+    buildOpsCtx,
+    say
+  }, opsCtx);
 }
 
 /* ============================================================================
@@ -8091,128 +6683,10 @@ let recruitVacancies = normalizeVacancyList(DEFAULT_VACANCIES);
 let recruitScoringConfig = normalizeRecruitmentScoringConfig(DEFAULT_RECRUITMENT_SCORING_CONFIG);
 let recruitApplySchema = normalizeApplySchema(DEFAULT_APPLY_SCHEMA);
 let recruitFormSchema = normalizeStage2Schema(DEFAULT_STAGE2_SCHEMA);
-let recruitDraftApply = null;
-let recruitDraftForm = null;
-let recruitActiveFormSecTab = 'personal';
-let recruitSourceFilter = '';
-let recruitBrandFilter = 'mitra';
-let recruitSearchQuery = '';
-let recruitEditingVacancyId = null;
-let recruitDraftVacancy = null;
-let recruitPickerCityFilter = 'All';
-let recruitPickerSearch = '';
 let recruitConfigLoaded = false;
 let recruitOcrEnabled = false;
 let recruitTemplateError = null;
 let recruitPermanentMapPins = FALLBACK_PERMANENT_MAP_PINS.map(p => ({ ...p }));
-let recruitDraftMapPins = null;
-
-const RECRUIT_Q_TYPE_LABELS = {
-  dropdown: 'Dropdown (Choices + Score)',
-  radio: 'Radio Choice (Single + Score)',
-  checkbox: 'Checkbox (Multi-Select + Score)',
-  text: 'Short Text',
-  textarea: 'Long Text (Paragraph)',
-  number: 'Number'
-};
-const RECRUIT_APPLY_TYPE_LABELS = {
-  system_position: 'Position Dropdown (/apply)',
-  system_source: 'Information Source Dropdown',
-  system_location: 'City / Regency & District',
-  tel: 'Phone / WhatsApp',
-  dropdown: 'Dropdown (Select)',
-  radio: 'Radio Buttons',
-  checkbox: 'Multiple Checkboxes',
-  text: 'Short Text',
-  textarea: 'Long Text (Paragraph)',
-  number: 'Number',
-  date: 'Date'
-};
-const RECRUIT_FORM_TYPE_LABELS = {
-  system_form_position: 'Position Dropdown (/form)',
-  system_form_source: 'Information Source Dropdown',
-  system_region_province: 'Region · Province (Candidate Mobile Lookup)',
-  system_region_regency: 'Region · City / Regency (Candidate Mobile Lookup)',
-  system_region_district: 'Region · District (Candidate Mobile Lookup)',
-  system_region_village: 'Region · Village (Candidate Mobile Lookup)',
-  system_domicile: 'Domicile Toggle & Address',
-  system_siblings_repeater: 'Siblings List (Dynamic)',
-  system_spouse_group: 'Spouse Group (When Married)',
-  system_children_repeater: 'Children List (Dynamic)',
-  system_education_repeater: 'Education Level & History',
-  system_languages_repeater: 'Foreign Languages List (Dynamic)',
-  system_work_repeater: 'Work Experience List (Dynamic)',
-  currency: 'IDR Currency Amount',
-  email: 'Email',
-  tel: 'Phone / WhatsApp',
-  dropdown: 'Dropdown (Select)',
-  select: 'Dropdown (Select)',
-  radio: 'Radio Choice',
-  checkbox: 'Checkbox (Multi)',
-  text: 'Short Text',
-  textarea: 'Long Text (Paragraph)',
-  number: 'Number',
-  date: 'Date'
-};
-const RECRUIT_FORM_CHOICE_TYPES = new Set(['select', 'radio', 'checkbox']);
-const RECRUIT_FORM_GROUP_SYSTEM_TYPES = new Set([
-  'system_siblings_repeater',
-  'system_spouse_group',
-  'system_children_repeater',
-  'system_languages_repeater',
-  'system_work_repeater',
-  'system_domicile'
-]);
-const RECRUIT_FORM_NO_PH_TYPES = new Set([
-  'radio', 'checkbox', 'date', 'select',
-  'system_form_position', 'system_form_source',
-  'system_region_province', 'system_region_regency', 'system_region_district', 'system_region_village',
-  'system_domicile', 'system_siblings_repeater', 'system_spouse_group',
-  'system_children_repeater', 'system_education_repeater', 'system_languages_repeater', 'system_work_repeater'
-]);
-const RECRUIT_STEP_GROUP_TITLES = [
-  { step: 0, title: 'Step 1 · Identity' },
-  { step: 1, title: 'Step 2 · Family & Education' },
-  { step: 2, title: 'Step 3 · Skills & Work History' },
-  { step: 3, title: 'Step 4 · Additional Information' }
-];
-const RECRUIT_FORM_FIELD_TYPE_OPTIONS = [
-  { value: 'text', label: 'Short Text' },
-  { value: 'textarea', label: 'Long Text (Paragraph)' },
-  { value: 'number', label: 'Number' },
-  { value: 'date', label: 'Date' },
-  { value: 'select', label: 'Dropdown (Select)' },
-  { value: 'radio', label: 'Radio Choice' },
-  { value: 'checkbox', label: 'Checkbox (Multi)' },
-  { value: 'currency', label: 'IDR Currency' },
-  { value: 'tel', label: 'Phone / WhatsApp' },
-  { value: 'email', label: 'Email' }
-];
-const RECRUIT_APPLY_FIELD_TYPE_OPTIONS = [
-  { value: 'text', label: 'Short Text' },
-  { value: 'textarea', label: 'Long Text (Paragraph)' },
-  { value: 'number', label: 'Number' },
-  { value: 'date', label: 'Date' },
-  { value: 'dropdown', label: 'Dropdown (Select)' },
-  { value: 'radio', label: 'Radio Choice' },
-  { value: 'checkbox', label: 'Checkbox (Multi)' },
-  { value: 'tel', label: 'Phone / WhatsApp' }
-];
-
-async function copyToClipboard(text) {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const area = document.createElement('textarea');
-  area.value = text;
-  area.style.position = 'fixed';
-  area.style.opacity = '0';
-  document.body.append(area);
-  area.select();
-  document.execCommand('copy');
-  area.remove();
-}
 
 function readDemoRecruitmentStore() {
   try {
@@ -8248,13 +6722,10 @@ async function loadRecruitmentConfig(force = false) {
       ? { ...structuredClone(DEFAULT_STAGE2_SCHEMA), positions: stored.application_positions }
       : DEFAULT_STAGE2_SCHEMA);
     recruitFormSchema = normalizeStage2Schema(demoForm);
-    recruitDraftApply = structuredClone(recruitApplySchema);
-    recruitDraftForm = structuredClone(recruitFormSchema);
     recruitOcrEnabled = stored.ktp_ocr_enabled === true;
     recruitPermanentMapPins = stored.leads_map_permanent_pins === undefined
       ? FALLBACK_PERMANENT_MAP_PINS.map(p => ({ ...p }))
       : (leadMapModRef ? leadMapModRef.resolvePermanentMapPins(stored.leads_map_permanent_pins) : (Array.isArray(stored.leads_map_permanent_pins) ? stored.leads_map_permanent_pins : FALLBACK_PERMANENT_MAP_PINS.map(p => ({ ...p }))));
-    recruitDraftMapPins = structuredClone(recruitPermanentMapPins);
     printTemplates = [];
     recruitTemplateError = null;
     recruitConfigLoaded = true;
@@ -8285,13 +6756,10 @@ async function loadRecruitmentConfig(force = false) {
     baseForm = { ...baseForm, positions: sbFormPositions };
   }
   recruitFormSchema = normalizeStage2Schema(baseForm);
-  recruitDraftApply = structuredClone(recruitApplySchema);
-  recruitDraftForm = structuredClone(recruitFormSchema);
   recruitOcrEnabled = settingsMap.ktp_ocr_enabled === true;
   recruitPermanentMapPins = settingsMap.leads_map_permanent_pins === undefined
     ? FALLBACK_PERMANENT_MAP_PINS.map(p => ({ ...p }))
     : (leadMapModRef ? leadMapModRef.resolvePermanentMapPins(settingsMap.leads_map_permanent_pins) : (Array.isArray(settingsMap.leads_map_permanent_pins) ? settingsMap.leads_map_permanent_pins : FALLBACK_PERMANENT_MAP_PINS.map(p => ({ ...p }))));
-  recruitDraftMapPins = structuredClone(recruitPermanentMapPins);
   recruitTemplateError = tplErr || null;
   recruitConfigLoaded = true;
   recruitConfigRevision += 1;
@@ -8344,7 +6812,6 @@ async function persistRecruitApplySchema(nextSchema) {
     if (error) throw error;
   }
   recruitApplySchema = clean;
-  recruitDraftApply = structuredClone(clean);
   recruitConfigRevision += 1;
 }
 
@@ -8366,8 +6833,8 @@ async function persistRecruitFormSchema(nextSchema) {
     if (error) throw error;
   }
   recruitFormSchema = clean;
-  recruitDraftForm = structuredClone(clean);
   stage2PositionsCache = [...clean.positions];
+  recruitConfigRevision += 1;
 }
 
 async function persistRecruitPermanentMapPins(nextPins) {
@@ -8383,7 +6850,7 @@ async function persistRecruitPermanentMapPins(nextPins) {
     if (error) throw error;
   }
   recruitPermanentMapPins = clean;
-  recruitDraftMapPins = structuredClone(clean);
+  recruitConfigRevision += 1;
   return clean;
 }
 
@@ -9453,587 +7920,6 @@ function renderRecruitQuestionBuilder(modal) {
   if (bodyEl) bodyEl.scrollTop = prevScrollTop;
 }
 
-function openRecruitVacancyModal(id, host) {
-  let backdrop = $('#vacancy-modal');
-  if (!backdrop) {
-    backdrop = document.createElement('div');
-    backdrop.id = 'vacancy-modal';
-    backdrop.className = 'modal-backdrop hidden';
-    backdrop.innerHTML = `
-      <div class="employee-modal-card vacancy-modal-card" role="dialog" aria-modal="true" aria-labelledby="v-modal-title">
-        <div class="employee-modal-head">
-          <div>
-            <small id="v-modal-kicker">VACANCY &amp; SCORING (/apply)</small>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-              <h2 id="v-modal-title" style="margin:0">Edit Vacancy</h2>
-              <span id="v-modal-max-badge" class="recruit-max-badge">Max: 0 pts</span>
-            </div>
-          </div>
-          <button type="button" class="modal-close" id="v-modal-close" aria-label="Close">&times;</button>
-        </div>
-
-        <form id="v-modal-form" class="vacancy-modal-form" novalidate>
-          <div class="vacancy-modal-body">
-            <div class="v-form-section">
-              <div class="v-form-section-head"><h3>Position Information</h3></div>
-              <div class="v-grid-eq">
-                <div class="v-field">
-                  <label for="v-name">Position Name</label>
-                  <input id="v-name" class="input" required placeholder="Example: Spray, QC Staff, Warehouse Admin">
-                </div>
-                <div class="v-field">
-                  <label>Visibility on /apply</label>
-                  <label class="v-check-inline">
-                    <input id="v-active" type="checkbox" checked>
-                    <span>Active (Show in candidate vacancy dropdown)</span>
-                  </label>
-                </div>
-                <div class="v-field">
-                  <label for="v-min-score">Min Qualification Override (Blank = Global Default)</label>
-                  <input id="v-min-score" class="input num" type="number" step="0.5" min="0" placeholder="Inherit global">
-                </div>
-                <div class="v-field">
-                  <label for="v-min-mode">Threshold Mode</label>
-                  <select id="v-min-mode" class="select">
-                    <option value="inherit">Inherit Global Setting</option>
-                    <option value="percentage">Percentage (%)</option>
-                    <option value="points">Raw Points</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            <div class="v-form-section">
-              <div class="v-form-section-head">
-                <h3>Primary Location Criteria &amp; Scoring</h3>
-                <span id="district-selected-count" class="vacancy-count">0 dipilih</span>
-              </div>
-              <div class="v-grid-2" style="margin-bottom:14px">
-                <div class="v-field">
-                  <label>Primary Districts (Catalog Kota &amp; Kecamatan)</label>
-                  <div class="district-picker-controls">
-                    <select id="district-city-filter" class="select">
-                      <option value="All">All Cities / Regencies</option>
-                      ${Object.keys(DISTRICTS_BY_CITY).map(city => `<option value="${esc(city)}">${esc(city)}</option>`).join('')}
-                    </select>
-                    <input id="district-search" class="input" type="search" placeholder="Filter district…">
-                    <button type="button" class="btn btn-secondary btn-xs" id="district-select-filtered">+ Pilih Semua</button>
-                    <button type="button" class="btn btn-secondary btn-xs" id="district-clear-all">Clear</button>
-                  </div>
-                  <div id="district-picker-list" class="district-picker-list"></div>
-                  <div class="district-custom-row">
-                    <input id="district-custom-input" class="input" placeholder="Add custom district / area…">
-                    <button type="button" class="btn btn-secondary btn-xs" id="district-custom-add">Add</button>
-                  </div>
-                  <div id="district-selected-tags" class="district-selected-tags"></div>
-                </div>
-                <div class="v-field">
-                  <label for="v-primary-score">Primary Location Score (pts)</label>
-                  <input id="v-primary-score" class="input num" type="number" step="0.5" value="10">
-                </div>
-              </div>
-
-              <div class="v-grid-2">
-                <div class="v-field">
-                  <label for="v-other-label">Other Location Label</label>
-                  <input id="v-other-label" class="input" value="Area selain lokasi utama">
-                </div>
-                <div class="v-field">
-                  <label for="v-other-score">Other Location Score (pts)</label>
-                  <input id="v-other-score" class="input num" type="number" step="0.5" value="5">
-                </div>
-              </div>
-            </div>
-
-            <div class="v-form-section">
-              <div class="v-form-section-head">
-                <h3>Screening Questions, Branching &amp; Score Weights</h3>
-                <button type="button" class="btn btn-secondary btn-xs" id="add-question-btn">+ Add Question</button>
-              </div>
-              <div id="q-builder-list" class="q-builder-list"></div>
-            </div>
-          </div>
-
-          <div class="vacancy-modal-footer">
-            <div id="v-modal-error" class="form-error" role="alert"></div>
-            <div class="employee-modal-actions">
-              <button type="button" class="btn btn-secondary" id="v-modal-cancel">Cancel</button>
-              <button type="submit" class="btn btn-primary" id="v-modal-save">Save Vacancy</button>
-            </div>
-          </div>
-        </form>
-      </div>
-    `;
-    document.body.append(backdrop);
-
-    const closeModal = () => {
-      backdrop.classList.add('hidden');
-      recruitEditingVacancyId = null;
-      recruitDraftVacancy = null;
-    };
-    $('#v-modal-close', backdrop).addEventListener('click', closeModal);
-    $('#v-modal-cancel', backdrop).addEventListener('click', closeModal);
-    bindSafeModalClose(backdrop, closeModal);
-
-    // Delegated location score listeners -> O(1) max badge refresh
-    $('#v-primary-score', backdrop).addEventListener('input', () => updateVacancyModalMaxScoreBadge(backdrop));
-    $('#v-other-score', backdrop).addEventListener('input', () => updateVacancyModalMaxScoreBadge(backdrop));
-
-    // Delegated district picker events (zero 154x listener loops)
-    $('#district-picker-list', backdrop).addEventListener('change', event => {
-      const cb = event.target.closest('input[type="checkbox"]');
-      if (!cb || !recruitDraftVacancy) return;
-      const token = cb.value;
-      if (cb.checked) {
-        if (!recruitDraftVacancy.primaryDistricts.includes(token)) {
-          recruitDraftVacancy.primaryDistricts.push(token);
-        }
-      } else {
-        recruitDraftVacancy.primaryDistricts = recruitDraftVacancy.primaryDistricts.filter(x => x !== token);
-      }
-      renderRecruitSelectedDistrictTags(backdrop);
-    });
-
-    $('#district-selected-tags', backdrop).addEventListener('click', event => {
-      const btn = event.target.closest('[data-remove-district]');
-      if (!btn || !recruitDraftVacancy) return;
-      const val = btn.dataset.removeDistrict;
-      recruitDraftVacancy.primaryDistricts = recruitDraftVacancy.primaryDistricts.filter(x => x !== val);
-      const matchCb = [...$('#district-picker-list', backdrop).querySelectorAll('input[type="checkbox"]')].find(c => c.value === val);
-      if (matchCb) matchCb.checked = false;
-      renderRecruitSelectedDistrictTags(backdrop);
-    });
-
-    $('#district-city-filter', backdrop).addEventListener('change', event => {
-      recruitPickerCityFilter = event.target.value;
-      renderRecruitDistrictPicker(backdrop);
-    });
-    const onDistrictSearch = debounce(event => {
-      recruitPickerSearch = event.target.value;
-      renderRecruitDistrictPicker(backdrop);
-    }, 100);
-    $('#district-search', backdrop).addEventListener('input', onDistrictSearch);
-
-    $('#district-select-filtered', backdrop).addEventListener('click', () => {
-      if (!recruitDraftVacancy) return;
-      const items = getFilteredDistrictTokens();
-      const set = new Set(recruitDraftVacancy.primaryDistricts);
-      items.forEach(item => set.add(item.token));
-      recruitDraftVacancy.primaryDistricts = [...set];
-      $$('#district-picker-list input[type="checkbox"]', backdrop).forEach(cb => { cb.checked = true; });
-      renderRecruitSelectedDistrictTags(backdrop);
-    });
-
-    $('#district-clear-all', backdrop).addEventListener('click', () => {
-      if (!recruitDraftVacancy) return;
-      recruitDraftVacancy.primaryDistricts = [];
-      $$('#district-picker-list input[type="checkbox"]', backdrop).forEach(cb => { cb.checked = false; });
-      renderRecruitSelectedDistrictTags(backdrop);
-    });
-
-    $('#district-custom-add', backdrop).addEventListener('click', () => {
-      const input = $('#district-custom-input', backdrop);
-      const val = input.value.trim();
-      if (!val || !recruitDraftVacancy) return;
-      if (!recruitDraftVacancy.primaryDistricts.includes(val)) {
-        recruitDraftVacancy.primaryDistricts.push(val);
-      }
-      input.value = '';
-      renderRecruitDistrictPicker(backdrop);
-    });
-    $('#district-custom-input', backdrop).addEventListener('keydown', event => {
-      if (event.key !== 'Enter') return;
-      event.preventDefault();
-      $('#district-custom-add', backdrop).click();
-    });
-
-    // Single delegated controller on #q-builder-list (zero per-row listener loops, O(1) typing)
-    const qHost = $('#q-builder-list', backdrop);
-    qHost.addEventListener('input', event => {
-      if (!recruitDraftVacancy) return;
-      const itemEl = event.target.closest('[data-q-index]');
-      if (!itemEl) return;
-      const q = recruitDraftVacancy.questions[Number(itemEl.dataset.qIndex)];
-      if (!q) return;
-      const prop = event.target.dataset.qProp;
-      if (prop === 'label') q.label = event.target.value;
-      else if (prop === 'placeholder') q.placeholder = event.target.value;
-      else if (prop === 'filledScore') {
-        const val = Number(event.target.value);
-        q.filledScore = Number.isFinite(val) ? val : 0;
-        updateVacancyModalMaxScoreBadge(backdrop);
-      } else if (event.target.dataset.qSw === 'value' && q.showWhen) {
-        q.showWhen.value = event.target.value;
-      } else if (event.target.hasAttribute('data-opt-label')) {
-        const optIdx = Number(event.target.closest('[data-opt-index]')?.dataset.optIndex);
-        if (q.options[optIdx]) q.options[optIdx].label = event.target.value;
-      } else if (event.target.hasAttribute('data-opt-score')) {
-        const optIdx = Number(event.target.closest('[data-opt-index]')?.dataset.optIndex);
-        const val = Number(event.target.value);
-        if (q.options[optIdx]) q.options[optIdx].score = Number.isFinite(val) ? val : 0;
-        updateVacancyModalMaxScoreBadge(backdrop);
-      }
-    });
-
-    qHost.addEventListener('change', event => {
-      if (!recruitDraftVacancy) return;
-      const itemEl = event.target.closest('[data-q-index]');
-      if (!itemEl) return;
-      const idx = Number(itemEl.dataset.qIndex);
-      const q = recruitDraftVacancy.questions[idx];
-      if (!q) return;
-      const prop = event.target.dataset.qProp;
-      const swProp = event.target.dataset.qSw;
-
-      if (prop === 'required') {
-        q.required = event.target.checked;
-        return;
-      }
-      if (prop === 'type') {
-        q.type = event.target.value;
-        if (['dropdown', 'radio', 'checkbox'].includes(q.type) && !q.options?.length) {
-          q.options = [
-            { label: 'Ya', score: 10 },
-            { label: 'Tidak', score: 0 }
-          ];
-        }
-        renderRecruitQuestionBuilder(backdrop);
-        return;
-      }
-      if (swProp === 'operator') {
-        const nextOp = event.target.value;
-        if (nextOp === 'always') {
-          q.showWhen = null;
-        } else {
-          const fallbackParent = q.showWhen?.questionId
-            || recruitDraftVacancy.questions.slice(0, idx).reverse().find(c => c.id !== q.id)?.id
-            || recruitDraftVacancy.questions.find(c => c.id !== q.id)?.id
-            || '';
-          q.showWhen = {
-            questionId: fallbackParent,
-            operator: nextOp,
-            value: q.showWhen?.value || ''
-          };
-        }
-        renderRecruitQuestionBuilder(backdrop);
-        return;
-      }
-      if (swProp === 'parent') {
-        const nextParentId = event.target.value;
-        const parentObj = recruitDraftVacancy.questions.find(p => p.id === nextParentId);
-        const defaultOpt = parentObj?.options?.[0]?.label || '';
-        q.showWhen = {
-          questionId: nextParentId,
-          operator: q.showWhen?.operator || 'equals',
-          value: defaultOpt
-        };
-        renderRecruitQuestionBuilder(backdrop);
-        return;
-      }
-      if (swProp === 'value' && q.showWhen) {
-        q.showWhen.value = event.target.value;
-        const pill = itemEl.querySelector('.q-branch-pill');
-        if (pill) pill.textContent = formatShowWhenConditionText(q, recruitDraftVacancy.questions);
-      }
-    });
-
-    qHost.addEventListener('click', event => {
-      const btn = event.target.closest('button');
-      if (!btn || !recruitDraftVacancy) return;
-      const itemEl = btn.closest('[data-q-index]');
-      if (!itemEl) return;
-      const idx = Number(itemEl.dataset.qIndex);
-      const targetQ = recruitDraftVacancy.questions[idx];
-      if (!targetQ) return;
-
-      if (btn.hasAttribute('data-del-q')) {
-        const removedId = targetQ.id;
-        recruitDraftVacancy.questions.splice(idx, 1);
-        recruitDraftVacancy.questions.forEach(item => {
-          if (item.showWhen?.questionId === removedId) item.showWhen = null;
-        });
-        renderRecruitQuestionBuilder(backdrop);
-        return;
-      }
-      if (btn.dataset.moveQ !== undefined) {
-        const swapIdx = idx + Number(btn.dataset.moveQ);
-        if (swapIdx < 0 || swapIdx >= recruitDraftVacancy.questions.length) return;
-        [recruitDraftVacancy.questions[idx], recruitDraftVacancy.questions[swapIdx]] = [
-          recruitDraftVacancy.questions[swapIdx],
-          recruitDraftVacancy.questions[idx]
-        ];
-        renderRecruitQuestionBuilder(backdrop);
-        return;
-      }
-      if (btn.hasAttribute('data-add-opt')) {
-        const nextLetter = String.fromCharCode(65 + ((targetQ.options?.length || 0) % 26));
-        targetQ.options.push({ label: `Option ${nextLetter}`, score: 0 });
-        renderRecruitQuestionBuilder(backdrop);
-        return;
-      }
-      if (btn.dataset.delOpt !== undefined) {
-        targetQ.options.splice(Number(btn.dataset.delOpt), 1);
-        renderRecruitQuestionBuilder(backdrop);
-        return;
-      }
-      if (btn.dataset.branchOpt !== undefined) {
-        const opt = targetQ.options?.[Number(btn.dataset.branchOpt)];
-        const triggerVal = opt?.label || '';
-        const followId = `q_${Date.now().toString(36)}_${idx + 1}`;
-        recruitDraftVacancy.questions.splice(idx + 1, 0, {
-          id: followId,
-          label: `Pertanyaan lanjutan jika "${triggerVal}"`,
-          type: 'text',
-          required: true,
-          placeholder: 'Masukkan detail tambahan...',
-          filledScore: 10,
-          options: [],
-          showWhen: {
-            questionId: targetQ.id,
-            operator: 'equals',
-            value: triggerVal
-          }
-        });
-        renderRecruitQuestionBuilder(backdrop);
-        const insertedEl = qHost.querySelector(`[data-q-index="${idx + 1}"] [data-q-prop="label"]`);
-        insertedEl?.focus();
-        insertedEl?.select();
-      }
-    });
-
-    $('#add-question-btn', backdrop).addEventListener('click', () => {
-      syncRecruitQuestionsFromDom(backdrop);
-      recruitDraftVacancy.questions.push({
-        id: `q_${Date.now().toString(36)}`,
-        label: '',
-        type: 'dropdown',
-        required: true,
-        placeholder: '',
-        filledScore: 0,
-        showWhen: null,
-        options: [
-          { label: 'Ya', score: 10 },
-          { label: 'Tidak', score: 0 }
-        ]
-      });
-      renderRecruitQuestionBuilder(backdrop);
-      $('#q-builder-list', backdrop).lastElementChild?.scrollIntoView({ block: 'nearest' });
-    });
-  }
-
-  $('#v-modal-form', backdrop).onsubmit = async event => {
-    event.preventDefault();
-    const errorBox = $('#v-modal-error', backdrop);
-    errorBox.textContent = '';
-
-    syncRecruitQuestionsFromDom(backdrop);
-    recruitDraftVacancy.name = $('#v-name', backdrop).value.trim();
-    recruitDraftVacancy.active = $('#v-active', backdrop).checked;
-    const minScoreStr = $('#v-min-score', backdrop).value.trim();
-    recruitDraftVacancy.minScore = minScoreStr === '' ? null : Number(minScoreStr);
-    recruitDraftVacancy.minScoreMode = $('#v-min-mode', backdrop).value || 'inherit';
-    recruitDraftVacancy.primaryLocationScore = Number($('#v-primary-score', backdrop).value || 0);
-    recruitDraftVacancy.otherLocationLabel = $('#v-other-label', backdrop).value.trim() || 'Area selain lokasi utama';
-    recruitDraftVacancy.otherLocationScore = Number($('#v-other-score', backdrop).value || 0);
-
-    if (!recruitDraftVacancy.name) {
-      errorBox.textContent = 'Position name is required.';
-      $('#v-name', backdrop).focus();
-      return;
-    }
-    const dup = recruitVacancies.find(
-      v => v.id !== recruitEditingVacancyId && v.name.toLowerCase() === recruitDraftVacancy.name.toLowerCase()
-    );
-    if (dup) {
-      errorBox.textContent = `Position "${recruitDraftVacancy.name}" already exists.`;
-      $('#v-name', backdrop).focus();
-      return;
-    }
-
-    for (let i = 0; i < recruitDraftVacancy.questions.length; i++) {
-      const q = recruitDraftVacancy.questions[i];
-      if (!q.label.trim()) {
-        errorBox.textContent = `Question #${i + 1} prompt cannot be empty.`;
-        return;
-      }
-      if (['dropdown', 'radio', 'checkbox'].includes(q.type)) {
-        q.options = (q.options || []).filter(opt => opt.label.trim());
-        if (!q.options.length) {
-          errorBox.textContent = `Question "${q.label}" requires at least 1 answer option.`;
-          return;
-        }
-      }
-    }
-
-    const normalized = normalizeVacancy(recruitDraftVacancy, recruitVacancies.length);
-    const nextList = recruitEditingVacancyId
-      ? recruitVacancies.map(v => (v.id === recruitEditingVacancyId ? normalized : v))
-      : [...recruitVacancies, normalized];
-
-    const saveBtn = $('#v-modal-save', backdrop);
-    saveBtn.disabled = true;
-    saveBtn.textContent = 'Saving…';
-    try {
-      await persistRecruitVacancies(nextList);
-      backdrop.classList.add('hidden');
-      recruitEditingVacancyId = null;
-      recruitDraftVacancy = null;
-      renderRecruitVacanciesTab(host);
-      say(`Vacancy "${normalized.name}" saved.`);
-    } catch (error) {
-      errorBox.textContent = formatAppError(error, 'Failed to save vacancy.');
-    } finally {
-      saveBtn.disabled = false;
-      saveBtn.textContent = 'Save Vacancy';
-    }
-  };
-
-  recruitEditingVacancyId = id;
-  recruitPickerCityFilter = 'All';
-  recruitPickerSearch = '';
-
-  const source = id ? recruitVacancies.find(v => v.id === id) : null;
-  recruitDraftVacancy = source
-    ? structuredClone(source)
-    : {
-        id: '',
-        name: '',
-        active: true,
-        primaryDistricts: ['Pasuruan - Purwosari', 'Pasuruan - Purwodadi', 'Pasuruan - Sukorejo', 'Pasuruan - Pandaan', 'Pasuruan - Prigen'],
-        primaryLocationScore: 20,
-        otherLocationLabel: 'Area selain lokasi utama',
-        otherLocationScore: 10,
-        questions: [
-          {
-            id: 'pengalaman',
-            label: 'Berapa lama pengalaman?',
-            type: 'dropdown',
-            required: true,
-            placeholder: '',
-            filledScore: 0,
-            showWhen: null,
-            options: [
-              { label: 'Lebih dari 6 bulan', score: 60 },
-              { label: 'Kurang dari 6 bulan', score: 20 }
-            ]
-          },
-          {
-            id: 'penjelasan',
-            label: 'Jelaskan pengalaman kerja yang relevan',
-            type: 'textarea',
-            required: true,
-            placeholder: 'Uraikan tugas, alat, atau keahlian yang dikuasai',
-            filledScore: 20,
-            showWhen: null,
-            options: []
-          }
-        ]
-      };
-
-  $('#v-modal-title', backdrop).textContent = source ? `Edit Vacancy: ${source.name}` : 'Add New Vacancy';
-  $('#v-name', backdrop).value = recruitDraftVacancy.name;
-  $('#v-active', backdrop).checked = recruitDraftVacancy.active !== false;
-  $('#v-min-score', backdrop).value = recruitDraftVacancy.minScore ?? '';
-  $('#v-min-mode', backdrop).value = recruitDraftVacancy.minScoreMode || 'inherit';
-  $('#v-primary-score', backdrop).value = recruitDraftVacancy.primaryLocationScore ?? 20;
-  $('#v-other-label', backdrop).value = recruitDraftVacancy.otherLocationLabel || 'Area selain lokasi utama';
-  $('#v-other-score', backdrop).value = recruitDraftVacancy.otherLocationScore ?? 10;
-  $('#district-city-filter', backdrop).value = 'All';
-  $('#district-search', backdrop).value = '';
-  $('#district-custom-input', backdrop).value = '';
-  $('#v-modal-error', backdrop).textContent = '';
-
-  renderRecruitDistrictPicker(backdrop);
-  renderRecruitQuestionBuilder(backdrop);
-
-  backdrop.classList.remove('hidden');
-  $('.vacancy-modal-body', backdrop).scrollTop = 0;
-  $('#v-name', backdrop).focus();
-}
-
-function openRecruitShareModal(id) {
-  const vacancy = recruitVacancies.find(v => v.id === id);
-  if (!vacancy) return;
-
-  let backdrop = $('#share-modal');
-  if (!backdrop) {
-    backdrop = document.createElement('div');
-    backdrop.id = 'share-modal';
-    backdrop.className = 'modal-backdrop hidden';
-    backdrop.innerHTML = `
-      <div class="employee-modal-card share-modal-card" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
-        <div class="employee-modal-head">
-          <div>
-            <small>SHARE VACANCY LINK (/apply)</small>
-            <h2 id="share-modal-title">Vacancy Link</h2>
-          </div>
-          <button type="button" class="modal-close" id="share-modal-close" aria-label="Close">&times;</button>
-        </div>
-
-        <div class="v-field" style="margin-top:14px">
-          <label for="share-brand">Company Portal Brand</label>
-          <select id="share-brand" class="select">
-            <option value="mitra">PT. Mitra Binamandiri Makmur (/apply)</option>
-            <option value="reholz">ReHolz · PT Radin Mitra Lestari (/reholz/apply)</option>
-          </select>
-        </div>
-
-        <div class="v-field" style="margin-top:12px">
-          <label for="share-source">Source Tag (Pre-selected for candidates)</label>
-          <select id="share-source" class="select"></select>
-        </div>
-
-        <div class="v-field" style="margin-top:14px">
-          <label>Shareable Portal URL</label>
-          <div id="share-url-preview" class="share-preview-box"></div>
-        </div>
-
-        <div class="share-actions-row">
-          <button type="button" class="btn btn-primary" id="share-copy-btn">Copy Link</button>
-          <a id="share-open-btn" class="btn btn-secondary" target="_blank" rel="noopener noreferrer">Open Portal</a>
-        </div>
-      </div>
-    `;
-    document.body.append(backdrop);
-    const closeModal = () => backdrop.classList.add('hidden');
-    $('#share-modal-close', backdrop).addEventListener('click', closeModal);
-    bindSafeModalClose(backdrop, closeModal);
-  }
-
-  const brandSelect = $('#share-brand', backdrop);
-  const sourceSelect = $('#share-source', backdrop);
-  const sources = getRecruitApplySources();
-
-  if (brandSelect) brandSelect.value = recruitBrandFilter === 'reholz' ? 'reholz' : 'mitra';
-  sourceSelect.innerHTML = [
-    '<option value="">All Sources (No Tag)</option>',
-    ...sources.map(src => `<option value="${esc(src)}">${esc(src)}</option>`)
-  ].join('');
-  sourceSelect.value = '';
-  $('#share-modal-title', backdrop).textContent = `Share Vacancy: ${vacancy.name}`;
-
-  const updateUrl = () => {
-    const isReholz = brandSelect?.value === 'reholz';
-    const baseApplyUrl = new URL(isReholz ? 'reholz/apply/' : 'apply/', location.href).href;
-    const url = buildShareUrl(baseApplyUrl, vacancy.name, sourceSelect.value);
-    $('#share-url-preview', backdrop).textContent = url;
-    $('#share-open-btn', backdrop).href = url;
-  };
-  if (brandSelect) brandSelect.onchange = updateUrl;
-  sourceSelect.onchange = updateUrl;
-  updateUrl();
-
-  $('#share-copy-btn', backdrop).onclick = async () => {
-    try {
-      await copyToClipboard($('#share-url-preview', backdrop).textContent);
-      say('Vacancy share link copied.');
-    } catch {
-      say('Failed to copy link.');
-    }
-  };
-
-  backdrop.classList.remove('hidden');
-}
 
 function syncRecruitFormDraftFromDom(host) {
   if (!recruitDraftForm) return;
@@ -10612,176 +8498,6 @@ function renderRecruitFormFieldsTab(host) {
   });
 }
 
-async function renderRecruitMapPinsTab(host) {
-  const {
-    DEFAULT_PERMANENT_MAP_PINS,
-    resolvePermanentMapPins,
-    formatGeoCoordInput,
-    parseGeoCoord
-  } = await loadLeadMapModule();
-  if (!document.body.contains(host) || recruitActiveTab !== 'map-pins') return;
-
-  if (!Array.isArray(recruitDraftMapPins)) {
-    recruitDraftMapPins = resolvePermanentMapPins(recruitPermanentMapPins || DEFAULT_PERMANENT_MAP_PINS);
-  }
-
-  const syncDraftFromDom = () => {
-    const cards = $$('.map-pin-config-card[data-pin-idx]', host);
-    cards.forEach(card => {
-      const idx = Number(card.dataset.pinIdx);
-      const target = recruitDraftMapPins[idx];
-      if (!target) return;
-      target.name = card.querySelector('[data-pin-prop="name"]')?.value ?? target.name;
-      target.latRaw = card.querySelector('[data-pin-prop="lat"]')?.value ?? target.latRaw;
-      target.lngRaw = card.querySelector('[data-pin-prop="lng"]')?.value ?? target.lngRaw;
-      target.active = Boolean(card.querySelector('[data-pin-prop="active"]')?.checked);
-    });
-  };
-
-  const rowsHtml = recruitDraftMapPins.length
-    ? recruitDraftMapPins.map((pin, idx) => {
-        const latText = pin.latRaw !== undefined ? String(pin.latRaw) : formatGeoCoordInput(pin.lat);
-        const lngText = pin.lngRaw !== undefined ? String(pin.lngRaw) : formatGeoCoordInput(pin.lng);
-        return `
-          <div class="schema-field-card map-pin-config-card" data-pin-idx="${idx}">
-            <div class="schema-field-top">
-              <div class="schema-field-ident">
-                <span class="schema-order-num">#${idx + 1}</span>
-                <span class="schema-field-badge">Pin Permanen</span>
-              </div>
-              <div class="schema-row-btns">
-                <button type="button" class="icon-btn danger-action" data-pin-del="${idx}">Hapus</button>
-              </div>
-            </div>
-            <div class="map-pin-config-grid">
-              <div class="v-field">
-                <label>Nama Pin / Kantor *</label>
-                <input class="input" data-pin-prop="name" value="${esc(pin.name || '')}" placeholder="Contoh: Kantor Pasuruan">
-              </div>
-              <div class="v-field">
-                <label>Lintang *</label>
-                <input class="input" data-pin-prop="lat" value="${esc(latText)}" placeholder="-7,622228">
-              </div>
-              <div class="v-field">
-                <label>Bujur *</label>
-                <input class="input" data-pin-prop="lng" value="${esc(lngText)}" placeholder="112,709341">
-              </div>
-              <label class="schema-section-toggle map-pin-active-toggle">
-                <input type="checkbox" data-pin-prop="active" ${pin.active !== false ? 'checked' : ''}>
-                <span>Tampilkan Permanen di Leads Map</span>
-              </label>
-            </div>
-          </div>
-        `;
-      }).join('')
-    : '<div class="leads-map-empty-side">Belum ada pin kantor permanen. Klik "+ Tambah Pin" atau "Reset Default" untuk memunculkan Kantor Pasuruan &amp; Kantor Surabaya.</div>';
-
-  host.innerHTML = `
-    <div id="map-pins-tab-root">
-      <div class="vacancy-toolbar">
-        <div class="vacancy-toolbar-meta">
-          <h2>Permanent Office Pins (Leads Map)</h2>
-          <span class="vacancy-count">${recruitDraftMapPins.filter(p => p.active !== false).length} aktif · tampil permanen di Lead Register &raquo; Leads Map</span>
-        </div>
-        <div class="vacancy-toolbar-actions">
-          <button type="button" class="btn btn-secondary" id="map-pins-add-btn">+ Tambah Pin</button>
-          <button type="button" class="btn btn-secondary" id="map-pins-reset-btn">Reset Default</button>
-          <button type="button" class="btn btn-primary" id="map-pins-save-btn">Save Changes</button>
-        </div>
-      </div>
-
-      <section class="schema-panel">
-        <div class="schema-panel-head">
-          <div>
-            <h3>Daftar Pin Lokasi Permanen</h3>
-            <span class="schema-panel-meta">Koordinat Lintang &amp; Bujur fleksibel (mendukung format koma <code>-7,622228</code> maupun titik <code>-7.622228</code>).</span>
-          </div>
-        </div>
-        <div class="schema-field-list">${rowsHtml}</div>
-      </section>
-    </div>
-  `;
-
-  const root = $('#map-pins-tab-root', host);
-  if (!root) return;
-
-  root.addEventListener('click', async event => {
-    const delBtn = event.target.closest('[data-pin-del]');
-    if (delBtn) {
-      syncDraftFromDom();
-      const idx = Number(delBtn.dataset.pinDel);
-      recruitDraftMapPins.splice(idx, 1);
-      renderRecruitMapPinsTab(host);
-      return;
-    }
-
-    const btn = event.target.closest('button');
-    if (!btn) return;
-
-    if (btn.id === 'map-pins-add-btn') {
-      syncDraftFromDom();
-      recruitDraftMapPins.push({
-        id: `pin-${Date.now().toString(36)}`,
-        name: '',
-        latRaw: '',
-        lngRaw: '',
-        active: true
-      });
-      renderRecruitMapPinsTab(host);
-      return;
-    }
-
-    if (btn.id === 'map-pins-reset-btn') {
-      recruitDraftMapPins = DEFAULT_PERMANENT_MAP_PINS.map(pin => ({ ...pin }));
-      renderRecruitMapPinsTab(host);
-      say('Reset draft pin permanen ke default (Kantor Pasuruan & Kantor Surabaya). Klik Save Changes untuk menyimpan.');
-      return;
-    }
-
-    if (btn.id === 'map-pins-save-btn') {
-      syncDraftFromDom();
-      const validated = [];
-      for (let i = 0; i < recruitDraftMapPins.length; i += 1) {
-        const raw = recruitDraftMapPins[i];
-        const name = String(raw.name || '').trim();
-        const lat = parseGeoCoord(raw.latRaw !== undefined ? raw.latRaw : raw.lat);
-        const lng = parseGeoCoord(raw.lngRaw !== undefined ? raw.lngRaw : raw.lng);
-        if (!name) {
-          say(`Pin #${i + 1}: Nama Pin / Kantor wajib diisi.`);
-          return;
-        }
-        if (lat === null || lat < -90 || lat > 90) {
-          say(`Pin "${name}": Lintang tidak valid (rentang -90 s/d 90, contoh -7,622228).`);
-          return;
-        }
-        if (lng === null || lng < -180 || lng > 180) {
-          say(`Pin "${name}": Bujur tidak valid (rentang -180 s/d 180, contoh 112,709341).`);
-          return;
-        }
-        validated.push({
-          id: raw.id || '',
-          name,
-          lat,
-          lng,
-          active: raw.active !== false
-        });
-      }
-
-      btn.disabled = true;
-      btn.textContent = 'Saving…';
-      try {
-        await persistRecruitPermanentMapPins(validated);
-        renderRecruitMapPinsTab(host);
-        say('Pin permanen Leads Map berhasil disimpan.');
-      } catch (error) {
-        say(formatAppError(error, 'Gagal menyimpan pin permanen Leads Map.'));
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Save Changes';
-      }
-    }
-  });
-}
 
 function readLocalDemoUsers() {
   try {
@@ -11525,6 +9241,32 @@ function initSidebarAccordions() {
   sidebarBackdrop?.addEventListener('click', () => setMobileSidebarOpen(false));
 }
 
+function resolveInitialViewFromLocation() {
+  try {
+    const rawHash = String(location.hash || '').replace(/^#/, '').trim();
+    if (!rawHash) return 'dashboard';
+    const candidate = rawHash.startsWith('view=')
+      ? decodeURIComponent(rawHash.slice(5).split('&')[0] || '')
+      : rawHash.split('/')[0];
+    return candidate && TITLES[candidate] ? candidate : 'dashboard';
+  } catch {
+    return 'dashboard';
+  }
+}
+
+function prewarmModuleForView(view) {
+  const v = String(view || 'dashboard');
+  if (v === 'contractSettings') {
+    void loadAdminContractSettingsModule().catch(() => {});
+  } else if (v === 'systemImport') {
+    void loadAdminSystemImportModule().catch(() => {});
+  } else if (v === 'recruitmentSettings' || v === 'settings') {
+    void loadAdminRecruitmentSettingsModule().catch(() => {});
+  } else if (v.startsWith('attendance') || v.startsWith('stationery') || v === 'opsSettings' || v === 'vehicleReports') {
+    void loadOpsViewsModule().catch(() => {});
+  }
+}
+
 async function loadView(view, forceRefresh = false) {
   if (view === 'settings') {
     recruitActiveTab = 'form-fields';
@@ -11535,6 +9277,12 @@ async function loadView(view, forceRefresh = false) {
   document.getElementById('ops-atk-edit-modal')?.remove();
   document.getElementById('stage1-lead-detail-modal')?.remove();
   activeView = view;
+  if (typeof history?.replaceState === 'function' && TITLES[view]) {
+    const nextHash = `#${view}`;
+    if (location.hash !== nextHash && location.hash !== '#top') {
+      try { history.replaceState(null, '', nextHash); } catch {}
+    }
+  }
   setMobileSidebarOpen(false);
   $$('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === view));
   $('#page-title').textContent = TITLES[view] || 'Dashboard';
@@ -11779,17 +9527,22 @@ function verifyAdminAccessInBackground(session) {
 
 async function openAdmin(session, { fromSessionRestore = false } = {}) {
   const cachedProfile = readCachedSessionProfile();
+  const initialRouteView = activeView === 'dashboard' ? resolveInitialViewFromLocation() : activeView;
   if (fromSessionRestore && cachedProfile?.userId === session.user.id) {
+    activeView = initialRouteView || 'dashboard';
+    prewarmModuleForView(activeView);
     await loadUserMenuPermissions(false, { backgroundRefresh: true }).catch(() => {});
     applyAdminProfileUi(cachedProfile);
     loginView.classList.add('hidden');
     shell.classList.remove('hidden');
-    await loadView(activeView || 'dashboard', false);
+    await loadView(activeView, false);
     verifyAdminAccessInBackground(session);
     return;
   }
 
-  const targetView = activeView || 'dashboard';
+  const targetView = initialRouteView || 'dashboard';
+  activeView = targetView;
+  prewarmModuleForView(targetView);
   const prewarmDashboard = targetView === 'dashboard'
     ? fetchDashboardBundleRpc().catch(() => null)
     : Promise.resolve(null);
@@ -12052,6 +9805,8 @@ async function init() {
   initSidebarAccordions();
   setupPwaInstallAndAutoUpdate();
   if (isDemoMode) {
+    activeView = resolveInitialViewFromLocation();
+    prewarmModuleForView(activeView);
     await loadUserMenuPermissions(true).catch(() => {});
     const demoNonRoot = (() => {
       try { return new URLSearchParams(location.search).get('nonroot') === '1'; }

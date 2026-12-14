@@ -879,7 +879,7 @@
   try {
     const cacheMod = await import(`../assets/js/cache.js?v=${BUILD}`).catch(() => null);
     if (cacheMod?.checkCandidatePortalUpdate) {
-      await cacheMod.checkCandidatePortalUpdate({
+      void cacheMod.checkCandidatePortalUpdate({
         currentBuild: BUILD,
         apiVersionUrl: '../api/version',
         staticVersionUrl: '../version.json'

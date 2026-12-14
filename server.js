@@ -157,8 +157,11 @@ function collectVersionedFilePaths() {
   const scanDir = (dirPath, exts) => {
     if (!fs.existsSync(dirPath)) return;
     for (const item of fs.readdirSync(dirPath, { withFileTypes: true })) {
-      if (item.isFile() && exts.has(path.extname(item.name).toLowerCase())) {
-        files.push(path.join(dirPath, item.name));
+      const fullPath = path.join(dirPath, item.name);
+      if (item.isDirectory()) {
+        scanDir(fullPath, exts);
+      } else if (item.isFile() && exts.has(path.extname(item.name).toLowerCase())) {
+        files.push(fullPath);
       }
     }
   };
@@ -293,9 +296,12 @@ export function createAssetCache() {
 
   function warmDirectory(dirPath, extensions, liveVersion = null, options = {}) {
     if (!fs.existsSync(dirPath)) return;
+    const recursive = Boolean(options?.recursive);
     for (const item of fs.readdirSync(dirPath, { withFileTypes: true })) {
       const fullPath = path.join(dirPath, item.name);
-      if (item.isFile() && extensions.has(path.extname(item.name).toLowerCase())) {
+      if (recursive && item.isDirectory()) {
+        warmDirectory(fullPath, extensions, liveVersion, options);
+      } else if (item.isFile() && extensions.has(path.extname(item.name).toLowerCase())) {
         try {
           loadEntry(fullPath, liveVersion, options);
         } catch {}
@@ -325,8 +331,8 @@ export function createAssetCache() {
         } catch {}
       }
     }
-    warmDirectory(path.join(__dirname, 'assets', 'js'), new Set(['.js', '.mjs']), liveVersion, { deferCompression: true });
-    warmDirectory(path.join(__dirname, 'assets', 'css'), new Set(['.css']), liveVersion, { deferCompression: true });
+    warmDirectory(path.join(__dirname, 'assets', 'js'), new Set(['.js', '.mjs']), liveVersion, { deferCompression: true, recursive: true });
+    warmDirectory(path.join(__dirname, 'assets', 'css'), new Set(['.css']), liveVersion, { deferCompression: true, recursive: true });
     warmDirectory(path.join(__dirname, 'assets', 'vendor'), new Set(['.js', '.mjs']), liveVersion, { deferCompression: true });
     warmDirectory(path.join(__dirname, 'assets', 'vendor', 'leaflet'), new Set(['.js', '.css']), liveVersion, { deferCompression: true });
     warmDirectory(path.join(__dirname, 'assets', 'vendor', 'leaflet', 'images'), new Set(['.png']), liveVersion, { deferCompression: true });

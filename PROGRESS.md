@@ -1123,5 +1123,5 @@
 - [x] **Sub-Segment 2.0 (Audit Ketergantungan Lintas Domain & Kontrak Ekspor Publik)**:
   - Memverifikasi 34 ekspor publik `assets/js/ops-views.js` serta titik panggil sinkron (`chunkPunchesByEmpDate`, `invalidateOpsStateCache`, `saveDemoOpsState`, `preloadOpsState`, `evaluateStaffArrivalStatus`) vs async view renderers, serta pemetaan dependensi `common.js`, `server.js`, `scripts/stamp-version.mjs`, `sw.js`, dan portal kandidat (`apply`, `form`, `disc`).
   - Memverifikasi batas fungsi domain di `assets/js/ops-views.js` (`ops-core.js`, `ops-att-views.js`, `ops-staff-views.js`, `ops-driver-views.js`, `ops-stationery-views.js`, `ops-settings-views.js`) dan `assets/js/admin.js` (`admin-contract-settings.js`, `admin-system-import.js`, `admin-recruitment-settings.js`).
-
-
+- [ ] **Sub-Segment 2.1 (Rencana & Eksekusi Pemecahan `assets/js/ops-views.js` → `assets/js/views/ops-*.js`)**:
+  - **Plan**: Memeriksa konsistensi field `list_ops_domain_bundle('attendance_upload')` (`rawEventCount`, `readyEventCount`), memindahkan seluruh renderer domain Ops ke 5 modul terpisah (`ops-att-views.js`, `ops-staff-views.js`, `ops-driver-views.js`, `ops-stationery-views.js`, `ops-settings-views.js`) dengan path relatif yang akurat (`../../../` untuk `callHrmsLeavePullEndpoint`, `../admin-modals.js`), lalu mengubah `ops-views.js` menjadi fasad lazy-loading tipis (<6 KB) dengan 100% paritas 34 ekspor publik + `safeRpcCall` / `Promise.resolve` pada semua rantai query Supabase.
