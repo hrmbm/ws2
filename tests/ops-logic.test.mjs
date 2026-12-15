@@ -5049,6 +5049,26 @@ test('Phase 32: Attendance upload update/diff resolution, HR lock preservation, 
   assert.equal(ayukMeal.amount, 10000);
 });
 
+test('Phase 33: formatAppError distinguishes database/gateway timeouts (57014/524) from internet disconnection', async () => {
+  const { formatAppError } = await import('../assets/js/common.js');
+
+  const stmtTimeout = formatAppError({ code: '57014', message: 'canceling statement due to statement timeout' });
+  assert.match(stmtTimeout, /timeout/i);
+  assert.ok(!/internet/i.test(stmtTimeout), '57014 statement timeout must not blame client internet connection');
+
+  const cf524 = formatAppError({ status: 524, message: '524: A timeout occurred' });
+  assert.match(cf524, /timeout/i);
+  assert.ok(!/internet/i.test(cf524), 'HTTP 524 timeout must not blame client internet connection');
+
+  const html524 = formatAppError({ message: '<!DOCTYPE html><html><title>524: A timeout occurred</title></html>' });
+  assert.match(html524, /timeout/i);
+  assert.ok(!html524.includes('<!DOCTYPE'), 'HTML error responses must never leak raw markup');
+
+  const netErr = formatAppError({ message: 'TypeError: Failed to fetch' });
+  assert.match(netErr, /koneksi internet/i);
+});
+
+
 
 
 

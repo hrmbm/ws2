@@ -120,8 +120,19 @@ export function formatAppError(err, fallback = 'Terjadi kesalahan sistem.') {
   if (status === 401 || /jwt|token expired|invalid token|not authenticated/i.test(combined)) {
     return 'Sesi login Anda telah habis atau tidak valid. Silakan muat ulang halaman dan login kembali.';
   }
-  if (/failed to fetch|networkerror|network request failed|fetch failed|timeout|econnrefused/i.test(combined)) {
+  if (
+    code === '57014'
+    || status === 504
+    || status === 524
+    || /statement timeout|canceling statement|query_wait_timeout|524:\s*a timeout occurred|a timeout occurred|gateway time-?out/i.test(combined)
+  ) {
+    return 'Waktu pemrosesan server habis (timeout) saat menyimpan data besar. Coba ulangi atau perkecil ukuran file batch.';
+  }
+  if (/failed to fetch|networkerror|network request failed|fetch failed|econnrefused|err_network|err_internet_disconnected/i.test(combined)) {
     return 'Koneksi ke server database terputus atau gagal dijangkau. Periksa koneksi internet lalu coba lagi.';
+  }
+  if (/^<(?:!doctype|html)\b/i.test(raw)) {
+    return fallback;
   }
   return raw || fallback;
 }

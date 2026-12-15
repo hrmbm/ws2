@@ -1248,6 +1248,23 @@ test('Phase 32: SQL v27 attendance update/diff, HR-lock isolation, primary-first
   assert.ok(attViewsJs.includes('is_confirmed === false') || attViewsJs.includes('.is_confirmed'));
 });
 
+test('Phase 33: SQL v28 fast ingest planner barriers (AS MATERIALIZED, ANALYZE, indexed UNION ALL) & timeout error handling', async () => {
+  const sqlV28 = readText('database/migrations/20261224_hrga_v28_fast_ingest_timeout_fix.sql');
+  assert.ok(!/ALTER\s+TABLE\s+/i.test(sqlV28) && !/CREATE\s+TABLE\s+/i.test(sqlV28), 'v28 must NOT alter or create tables');
+  assert.ok(!/UPDATE\s+_v20_raw_punches\b/i.test(sqlV28), 'v28 must preserve v26 safeupdate fix');
+  assert.ok(sqlV28.includes('CREATE OR REPLACE FUNCTION public.ingest_attendance_batch_rpc'));
+  assert.ok(sqlV28.includes("SET LOCAL statement_timeout = '30s'"));
+  assert.ok(sqlV28.includes('ANALYZE _v25_grouped;') && sqlV28.includes('ANALYZE _v25_upsert_plan;'));
+  assert.ok(sqlV28.includes('active_grp AS MATERIALIZED') && sqlV28.includes('candidate_hits AS MATERIALIZED'));
+  assert.ok(sqlV28.includes('candidate_matches AS MATERIALIZED') && sqlV28.includes('dedup_target AS MATERIALIZED'));
+  assert.ok(sqlV28.includes('UNION ALL') && sqlV28.includes('e.id = g.default_target_id'), 'v28 must split OR lookup into indexed UNION ALL branches');
+  assert.ok(!sqlV28.includes('FROM _v25_upsert_plan p2'), 'v28 must avoid correlated p2 subquery inside ON CONFLICT DO UPDATE');
+
+  const commonJs = readText('assets/js/common.js');
+  assert.ok(commonJs.includes("code === '57014'") && commonJs.includes('status === 524'));
+});
+
+
 
 
 

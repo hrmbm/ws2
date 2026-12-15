@@ -1241,4 +1241,43 @@
 - [x] **Sub-Segment 2.2 (Tes Phase 32, Stamping, Build, Lint & Verifikasi Server)**:
   - Menambahkan tes regresi Phase 32 di `tests/ops-logic.test.mjs` dan `tests/perf-arch.test.mjs`, memverifikasi `node --check`, `node --test`, `node scripts/stamp-version.mjs` 2×, audit 0 kebocoran secret, `compile_applet` + `lint_applet`, dan live HTTP `200 OK` port `3000`.
 
+---
+
+## Phase 33: Perbaikan Timeout >125s `ingest_attendance_batch_rpc` (Planner Barrier `MATERIALIZED` & Indexed Lookup) + Pesan Error Timeout Akurat
+
+### Segment 0: Temuan Audit Live Database & Akar Masalah Timeout
+- [x] **Sub-Segment 0.1 (Reproduksi & Isolasi Bottleneck Live `osjikdsebniwnzancsjl`)**:
+  - Laporan user: Upload file `Laporan_Absensi_Sync_2026-12-06_sampai_2026-12-12.xlsx` (`258` baris) berhasil sebelum deploy `v27` (`10:42:12`, `74 baru, 44 update, 140 duplikat`), namun gagal berulang 3× setelah deploy `v27` (`11:13:07`, `11:13:36`, `11:14:40`) pada `Chunk 1/1` dengan pesan menyesatkan: `"Koneksi ke server database terputus atau gagal dijangkau. Periksa koneksi internet lalu coba lagi."`
+  - Uji reproduksi langsung terhadap `public.ingest_attendance_batch_rpc` menggunakan 258 baris riil periode `2026-12-06..2026-12-12`:
+    - Panggilan live via REST RPC memakan **125.170 ms** dan berakhir **HTTP 524 (`A timeout occurred`)** di Cloudflare.
+    - Uji transaksi `BEGIN ... ROLLBACK` dengan role `authenticated` (`statement_timeout = '8s'`) gagal dengan error **`57014: canceling statement due to statement timeout`** tepat pada pernyataan `WITH active_grp AS (...) INSERT INTO _v25_upsert_plan` di dalam `ingest_attendance_batch_rpc`.
+  - Isolasi langkah demi langkah (`clock_timestamp()`) membuktikan:
+    - Bila setiap CTE di-eksekusi terpisah / memakai `AS MATERIALIZED`, seluruh 258 baris selesai dalam **~680 ms SQL** (~3.315 ms total roundtrip), sedangkan tanpa `AS MATERIALIZED` dan tanpa `ANALYZE` pada temp table `_v25_grouped` (yang masih terbaca `reltuples = 0` setelah `TRUNCATE`), planner PostgreSQL me-inline seluruh 7 CTE (`active_grp -> candidate_matches -> prepared -> resolved_punches -> finalized -> change_eval -> dedup_target`) sehingga memicu eksekusi nested/subplan berulang dan menembus batas >125 detik!
+    - Selain itu, `formatAppError()` di `assets/js/common.js` mencocokkan kata `/timeout/` bersama `/failed to fetch|networkerror/` sehingga server `statement_timeout` (`57014`) dan HTTP `524` tampil sebagai gangguan koneksi internet pengguna.
+- [x] **Sub-Segment 0.2 (Plan Eksekusi Phase 33)**:
+  1. **Segment 1 — Migrasi SQL `v28` (`database/migrations/20261224_hrga_v28_fast_ingest_timeout_fix.sql`)**:
+     - Perbarui `public.ingest_attendance_batch_rpc` dengan `AS MATERIALIZED` pada seluruh batas CTE kritis (`confirmed_reviews`, `raw_grouped`, `grp_meta`, `grp_codes`, `active_grp`, `candidate_hits`, `candidate_matches`, `prepared`, `resolved_punches`, `finalized`, `change_eval`, `dedup_target`), `ANALYZE _v25_grouped` & `ANALYZE _v25_upsert_plan`, pecah join `OR` di `candidate_matches` menjadi 4 cabang `UNION ALL` berbasis indeks (NIK utama, raw_nik, `employee_id`, dan primary key `default_target_id`), batasi probe `attendance_raw_events_fingerprint_key` hanya untuk baris `is_changed = true`, hapus subquery korelatif `p2` pada `ON CONFLICT (id) DO UPDATE`, dan pasang `SET LOCAL statement_timeout = '30s'` sebagai pengaman defensif (sambil tetap mempertahankan 100% seluruh kontrak diff/update, `is_confirmed = true` HR lock, dan `v26` safeupdate fix).
+  2. **Segment 2 — Perbaikan Diagnostik Error Timeout Client (`assets/js/common.js`)**:
+     - Pisahkan penanganan PostgreSQL `57014` (`statement timeout` / `canceling statement`) dan HTTP `504` / `524` (termasuk respons HTML Cloudflare 524) di `formatAppError()` agar pesan error akurat dan tidak menyalahkan koneksi internet user.
+  3. **Segment 3 — Deploy Live, Benchmark 258 & 1.200 Baris, Tests & Verifikasi Build**:
+     - Deploy `v28` ke Supabase live `osjikdsebniwnzancsjl`, uji rollback transaksi untuk 258 baris riil `2026-12-06..2026-12-12` (baik duplikat maupun ubah data & HR lock) serta batch besar **1.200 baris**, pastikan eksekusi jauh di bawah batas timeout (`< 2 detik`), tambah tes regresi Phase 33 di `tests/ops-logic.test.mjs` & `tests/perf-arch.test.mjs`, update `PROGRESS.md`, jalankan `stamp-version.mjs` 2×, `compile_applet` + `lint_applet`, dan restart dev server.
+
+### Segment 1: Migrasi SQL `v28` & Perbaikan Client Timeout Reporting
+- [x] **Sub-Segment 1.1 (`database/migrations/20261224_hrga_v28_fast_ingest_timeout_fix.sql`)**:
+  - Membuat & mendeploy (`HTTP 201`) migrasi `v28` ke Supabase live `osjikdsebniwnzancsjl`:
+    - Memasang barrier `AS MATERIALIZED` pada 13 CTE di `ingest_attendance_batch_rpc`, `ANALYZE _v20_stage_punches` / `_v25_grouped` / `_v25_upsert_plan`, memecah `candidate_matches` menjadi 4 cabang `UNION ALL` berindeks (`nik_compact`, `raw_nik_compact`, `emp_id`, dan `default_target_id`), membatasi cek fingerprint hanya saat `is_changed = true`, menghapus subquery korelatif `p2` di `ON CONFLICT (id) DO UPDATE`, dan menambahkan `SET LOCAL statement_timeout = '30s'`.
+- [x] **Sub-Segment 1.2 (`assets/js/common.js`)**:
+  - Memperbarui `formatAppError()` agar error `57014` / `504` / `524` / `statement timeout` tampil sebagai timeout pemrosesan batch server (bukan gangguan koneksi internet) serta menyaring halaman HTML gateway.
+
+### Segment 2: Verifikasi Live Database, Benchmark & Build
+- [x] **Sub-Segment 2.1 (Benchmark & Rollback SQL Live `osjikdsebniwnzancsjl` sebagai `ROLE authenticated`)**:
+  - **258 baris riil `2026-12-06..2026-12-12` (re-upload identik)**: **125.170 ms (HTTP 524 Timeout) → 241 ms SQL** (`519×` lebih cepat; `ok: true, duplicate: 258`).
+  - **258 baris campuran (50 ubah jam, 1 `CT`, 1 snapshot reset `PERLU_PEMERIKSAAN_HR`, 1 HR lock `is_confirmed = true`)**: **269 ms SQL** (`ok: true, updated: 52, duplicate: 205, hrLocked: 1`).
+  - **1.200 baris (185 grup)** / **1.200 grup unik penuh**: **401 ms SQL** / **644 ms SQL** (`ok: true, grouped: 1200, accepted: 1200`).
+  - **Akses `anon`**: Ditolak (`42501: permission denied`).
+- [x] **Sub-Segment 2.2 (Tes Phase 33, Stamping, Build, Lint & Verifikasi Server)**:
+  - Menambahkan tes regresi Phase 33 di `tests/ops-logic.test.mjs` dan `tests/perf-arch.test.mjs`, menjalankan full test suite, `node scripts/stamp-version.mjs` 2×, audit 0 kebocoran secret, `compile_applet` + `lint_applet`, dan verifikasi live HTTP `200 OK` port `3000`.
+
+
+
 
