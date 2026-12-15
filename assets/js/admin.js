@@ -223,6 +223,13 @@ const loadAdminRecruitmentSettingsModule = () => (adminRecruitmentSettingsPromis
 let hrmsSyncLogicPromise = null;
 const loadHrmsSyncLogicModule = () => (hrmsSyncLogicPromise ??= import('./hrms-sync-logic.js?v=20261124-hrga-workspace-22'));
 
+let activityLogPromise = null;
+const loadActivityLogModule = () => (activityLogPromise ??= import('./activity-log.js?v=20261124-hrga-workspace-22'));
+function logWorkspaceActivity(opts = {}, actorOverride = null) {
+  const ctxArg = actorOverride || { isDemoMode, supabase, profile: currentAdminProfile };
+  loadActivityLogModule().then(mod => mod.recordWorkspaceActivity(ctxArg, opts)).catch(() => {});
+}
+
 let hrmsConnectorConfig = null;
 async function loadHrmsConnectorConfig(force = false) {
   const mod = await loadHrmsSyncLogicModule();
@@ -274,6 +281,17 @@ async function saveHrmsConnectorConfig(nextConfig = {}) {
     if (error) throw error;
   }
   return norm;
+}
+
+async function getPortalUsersForOps() {
+  if (Array.isArray(portalUsers) && portalUsers.length) return portalUsers;
+  if (isDemoMode || !supabase) return readLocalDemoUsers();
+  const res = await Promise.resolve(supabase.rpc('list_portal_users'));
+  if (!res?.error && Array.isArray(res?.data)) {
+    portalUsers = res.data;
+    return res.data;
+  }
+  return [];
 }
 
 let xlsxLibPromise = null;
@@ -5515,6 +5533,7 @@ function renderEmployees() {
 
   content.innerHTML = header('Employee Directory', '',
     '<button id="sync-hrms-employees" class="btn btn-secondary">Sinkronkan dengan HRMS</button>' +
+    '<button id="post-hrms-employees" class="btn btn-secondary hidden">Post Directory ke HRMS</button>' +
     '<button id="add-employee" class="btn btn-secondary">+ Add Employee</button>' +
     '<button id="upload-employees" class="btn btn-secondary">Upload XLSX / CSV ↑</button>' +
     '<button id="export-employees" class="btn btn-primary">Download XLSX ↓</button>'
@@ -5573,6 +5592,13 @@ function renderEmployees() {
       empPage = nextPage;
       empPageSize = nextSize;
       paintEmployees();
+
+  Promise.all([loadHrmsSyncLogicModule(), loadHrmsConnectorConfig()])
+    .then(([mod, cfg]) => {
+      const postBtn = $('#post-hrms-employees');
+      if (postBtn) postBtn.classList.toggle('hidden', !mod.canUserPostToHrms(currentAdminProfile, cfg));
+    })
+    .catch(() => {});
     });
     bindEmployeeEdit();
   };
@@ -5622,44 +5648,72 @@ function renderEmployees() {
       onDownloadTemplate: downloadEmployeeTemplateXlsx,
       onImport: async parsedRows => {
         const normalizedRows = parsedRows.map(r => normalizeEmployeeRecordUppercase(r));
-        if (isDemoMode || !supabase) {
-          const nowIso = new Date().toISOString();
-          normalizedRows.forEach(r => {
-            const key = String(r.employee_no || '').trim().toUpperCase();
-            const existingIdx = employees.findIndex(e => String(e.employee_no || '').trim().toUpperCase() === key);
-            if (existingIdx >= 0) {
-              employees[existingIdx] = { ...employees[existingIdx], ...r, updated_at: nowIso };
-            } else {
-              employees.unshift({ id: `emp-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, ...r, updated_at: nowIso });
-            }
+        try {
+          if (isDemoMode || !supabase) {
+            const nowIso = new Date().toISOString();
+            normalizedRows.forEach(r => {
+              const key = String(r.employee_no || '').trim().toUpperCase();
+              const existingIdx = employees.findIndex(e => String(e.employee_no || '').trim().toUpperCase() === key);
+              if (existingIdx >= 0) {
+                employees[existingIdx] = { ...employees[existingIdx], ...r, updated_at: nowIso };
+              } else {
+                employees.unshift({ id: `emp-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, ...r, updated_at: nowIso });
+              }
+            });
+            workspaceIndexesCache = null;
+            logWorkspaceActivity({
+              module: 'employees',
+              action: 'import_employees',
+              status: 'success',
+              target_type: 'employees',
+              summary: `Import ${normalizedRows.length} data Employee Directory (Demo)`,
+              details: { count: normalizedRows.length, demo: true }
+            });
+            say(`${normalizedRows.length} employee records imported into Employee Directory (Demo).`);
+            renderEmployees();
+            return;
+          }
+          if (employeesExtendedMissing) {
+            throw new Error('Please run SQL migration v8 (database/migrations/20261124_hrga_v8_dk_integration_and_clear_attendance.sql) before importing the 18-column Employee Directory.');
+          }
+          const chunkSize = 100;
+          for (let i = 0; i < normalizedRows.length; i += chunkSize) {
+            const batch = normalizedRows.slice(i, i + chunkSize).map(r => {
+              const item = { ...r, updated_at: new Date().toISOString() };
+              if (employeesV8Missing) {
+                delete item.home_base;
+                delete item.company_entity;
+              }
+              if (employeesSalaryTierMissing) {
+                delete item.salary_tier;
+              }
+              return item;
+            });
+            const { error } = await supabase.from('employees').upsert(batch, { onConflict: 'employee_no' });
+            if (error) throw error;
+          }
+          invalidateWorkspaceSlices(['employees']);
+          logWorkspaceActivity({
+            module: 'employees',
+            action: 'import_employees',
+            status: 'success',
+            target_type: 'employees',
+            summary: `Import ${normalizedRows.length} data Employee Directory`,
+            details: { count: normalizedRows.length }
           });
-          workspaceIndexesCache = null;
-          say(`${normalizedRows.length} employee records imported into Employee Directory (Demo).`);
-          renderEmployees();
-          return;
-        }
-        if (employeesExtendedMissing) {
-          throw new Error('Please run SQL migration v8 (database/migrations/20261124_hrga_v8_dk_integration_and_clear_attendance.sql) before importing the 18-column Employee Directory.');
-        }
-        const chunkSize = 100;
-        for (let i = 0; i < normalizedRows.length; i += chunkSize) {
-          const batch = normalizedRows.slice(i, i + chunkSize).map(r => {
-            const item = { ...r, updated_at: new Date().toISOString() };
-            if (employeesV8Missing) {
-              delete item.home_base;
-              delete item.company_entity;
-            }
-            if (employeesSalaryTierMissing) {
-              delete item.salary_tier;
-            }
-            return item;
+          say(`${normalizedRows.length} employee records imported into Employee Directory.`);
+          await loadView('employees', true);
+        } catch (err) {
+          logWorkspaceActivity({
+            module: 'employees',
+            action: 'import_employees',
+            status: 'failed',
+            target_type: 'employees',
+            summary: `Gagal import ${normalizedRows.length} data Employee Directory`,
+            error_message: formatAppError(err, 'Gagal import Employee Directory.')
           });
-          const { error } = await supabase.from('employees').upsert(batch, { onConflict: 'employee_no' });
-          if (error) throw error;
+          throw err;
         }
-        invalidateWorkspaceSlices(['employees']);
-        say(`${normalizedRows.length} employee records imported into Employee Directory.`);
-        await loadView('employees', true);
       }
     });
   });
@@ -5805,6 +5859,14 @@ function renderEmployees() {
         return employees;
       },
       onCompleted: async ({ summaryText }) => {
+        logWorkspaceActivity({
+          module: 'hrms',
+          action: 'pull_directory',
+          status: 'success',
+          target_type: 'employees',
+          summary: summaryText || 'Sinkronisasi Employee Directory dengan HRMS selesai',
+          details: { employee_count: employees.length }
+        });
         if (summaryText) say(summaryText);
         invalidateWorkspaceSlices(['employees']);
         workspaceIndexesCache = null;
@@ -5816,6 +5878,106 @@ function renderEmployees() {
       }
     });
   });
+
+  $('#post-hrms-employees')?.addEventListener('click', async () => {
+    const btn = $('#post-hrms-employees');
+    if (!btn) return;
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Memeriksa HRMS…';
+    try {
+      const [mod, cfg, { openConfirmDialog }] = await Promise.all([
+        loadHrmsSyncLogicModule(),
+        loadHrmsConnectorConfig(),
+        loadAdminModalsModule()
+      ]);
+      if (!mod.canUserPostToHrms(currentAdminProfile, cfg)) {
+        throw new Error('Akun Anda tidak memiliki akses Mode Post ke HRMS.');
+      }
+      if (!mod.hasCompleteHrmsConnectorConfig(cfg)) {
+        throw new Error('Konfigurasi kredensial HRMS belum lengkap. Buka System & Settings → Integrasi HRMS.');
+      }
+      const baseHref = new URL('../../', import.meta.url).href;
+      const pullRes = await mod.callHrmsCloudRelayEndpoint({
+        proxyPath: 'api/hrms/pull',
+        action: 'pull',
+        webAppUrl: cfg.webAppUrl,
+        payload: {
+          action: 'hrms_sync_pull',
+          email: cfg.email,
+          password: cfg.password
+        },
+        supabaseClient: supabase,
+        supabaseUrl: SUPABASE_URL,
+        supabaseAnonKey: SUPABASE_PUBLISHABLE_KEY,
+        isSupabaseConfigured: isConfigured,
+        baseHref
+      });
+      const hrmsRows = Array.isArray(pullRes?.rows) ? pullRes.rows : [];
+      const plan = mod.buildHrmsDirectoryPostItems(employees, hrmsRows, applicants);
+      if (!plan.items.length) {
+        say('Employee Directory sudah sinkron dengan HRMS (tidak ada perubahan untuk di-post).');
+        return;
+      }
+      const confirmed = await openConfirmDialog({
+        title: 'Post Employee Directory ke HRMS',
+        message: `Kirim ${plan.items.length} perubahan Employee Directory (${plan.counts.updateCount} diperbarui, ${plan.counts.addCount} ditambahkan) ke HRMS via Cloud Relay?`,
+        confirmLabel: 'Post ke HRMS',
+        danger: false
+      });
+      if (!confirmed) return;
+
+      btn.textContent = 'Mengirim ke HRMS…';
+      const postRes = await mod.callHrmsCloudRelayEndpoint({
+        proxyPath: 'api/hrms/post',
+        action: 'post',
+        webAppUrl: cfg.webAppUrl,
+        payload: {
+          action: 'hrms_sync_post',
+          email: cfg.email,
+          password: cfg.password,
+          submittedBy: currentAdminProfile?.employeeNik || currentAdminProfile?.username || 'ADMIN',
+          items: plan.items
+        },
+        supabaseClient: supabase,
+        supabaseUrl: SUPABASE_URL,
+        supabaseAnonKey: SUPABASE_PUBLISHABLE_KEY,
+        isSupabaseConfigured: isConfigured,
+        baseHref
+      });
+      const summaryMsg = `Post Employee Directory ke HRMS selesai: ${postRes?.updatedCount ?? plan.counts.updateCount} diperbarui, ${postRes?.addedCount ?? plan.counts.addCount} ditambahkan.`;
+      logWorkspaceActivity({
+        module: 'hrms',
+        action: 'post_directory',
+        status: 'success',
+        target_type: 'employees',
+        summary: summaryMsg,
+        details: {
+          total_items: plan.items.length,
+          updated_count: postRes?.updatedCount ?? plan.counts.updateCount,
+          added_count: postRes?.addedCount ?? plan.counts.addCount,
+          hrms_only_count: plan.counts.hrmsOnlyCount
+        }
+      });
+      say(summaryMsg);
+    } catch (err) {
+      const errMsg = formatAppError(err, 'Gagal mem-post Employee Directory ke HRMS.');
+      logWorkspaceActivity({
+        module: 'hrms',
+        action: 'post_directory',
+        status: 'failed',
+        target_type: 'employees',
+        summary: 'Gagal post Employee Directory ke HRMS',
+        error_message: errMsg
+      });
+      say(errMsg);
+    } finally {
+      if (btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    }
+  });
 }
 
 async function openEmployeeEditor(employee = null, applicant = null) {
@@ -5826,86 +5988,117 @@ async function openEmployeeEditor(employee = null, applicant = null) {
     onSave: async rawFields => {
       const fields = normalizeEmployeeRecordUppercase(rawFields);
       const nowIso = new Date().toISOString();
-      if (isDemoMode || !supabase) {
-        if (fields.id) {
-          const idx = employees.findIndex(e => e.id === fields.id);
-          if (idx >= 0) employees[idx] = { ...employees[idx], ...fields, updated_at: nowIso };
-          say('Employee record updated (Demo).');
-        } else {
-          const key = String(fields.employee_no || '').trim().toUpperCase();
-          const byNikIdx = employees.findIndex(e => String(e.employee_no || '').trim().toUpperCase() === key);
-          if (byNikIdx >= 0) {
-            employees[byNikIdx] = { ...employees[byNikIdx], ...fields, updated_at: nowIso };
+      const actionType = fields.id ? 'update_employee' : 'create_employee';
+      try {
+        if (isDemoMode || !supabase) {
+          if (fields.id) {
+            const idx = employees.findIndex(e => e.id === fields.id);
+            if (idx >= 0) employees[idx] = { ...employees[idx], ...fields, updated_at: nowIso };
+            say('Employee record updated (Demo).');
           } else {
-            employees.unshift({ id: `emp-demo-${Date.now()}`, ...fields, updated_at: nowIso });
-          }
-          if (fields.applicant_id) {
-            const aIdx = applicants.findIndex(a => a.id === fields.applicant_id);
-            if (aIdx >= 0) applicants[aIdx] = { ...applicants[aIdx], stage: 'hired' };
-          }
-          say('Employee record saved to Employee Directory (Demo).');
-        }
-        workspaceIndexesCache = null;
-        renderEmployees();
-        return;
-      }
-
-      if (fields.id) {
-        const updatePayload = employeesExtendedMissing
-          ? {
-              employee_no: fields.employee_no,
-              department: fields.department,
-              position: fields.position,
-              employment_status: fields.employment_status,
-              is_active: isEmployeeActive(fields),
-              join_date: fields.join_date,
-              notes: fields.notes,
-              updated_at: nowIso
+            const key = String(fields.employee_no || '').trim().toUpperCase();
+            const byNikIdx = employees.findIndex(e => String(e.employee_no || '').trim().toUpperCase() === key);
+            if (byNikIdx >= 0) {
+              employees[byNikIdx] = { ...employees[byNikIdx], ...fields, updated_at: nowIso };
+            } else {
+              employees.unshift({ id: `emp-demo-${Date.now()}`, ...fields, updated_at: nowIso });
             }
-          : { ...fields, id: undefined, is_active: isEmployeeActive(fields), updated_at: nowIso };
-        delete updatePayload.id;
-        if (employeesV8Missing) {
-          delete updatePayload.home_base;
-          delete updatePayload.company_entity;
+            if (fields.applicant_id) {
+              const aIdx = applicants.findIndex(a => a.id === fields.applicant_id);
+              if (aIdx >= 0) applicants[aIdx] = { ...applicants[aIdx], stage: 'hired' };
+            }
+            say('Employee record saved to Employee Directory (Demo).');
+          }
+          logWorkspaceActivity({
+            module: 'employees',
+            action: actionType,
+            status: 'success',
+            target_type: 'employee',
+            target_id: String(fields.employee_no || fields.id || ''),
+            summary: `${fields.id ? 'Perbarui' : 'Tambah'} karyawan ${fields.full_name || ''} (${fields.employee_no || ''}) [Demo]`.trim()
+          });
+          workspaceIndexesCache = null;
+          renderEmployees();
+          return;
         }
-        if (employeesSalaryTierMissing) {
-          delete updatePayload.salary_tier;
+
+        if (fields.id) {
+          const updatePayload = employeesExtendedMissing
+            ? {
+                employee_no: fields.employee_no,
+                department: fields.department,
+                position: fields.position,
+                employment_status: fields.employment_status,
+                is_active: isEmployeeActive(fields),
+                join_date: fields.join_date,
+                notes: fields.notes,
+                updated_at: nowIso
+              }
+            : { ...fields, id: undefined, is_active: isEmployeeActive(fields), updated_at: nowIso };
+          delete updatePayload.id;
+          if (employeesV8Missing) {
+            delete updatePayload.home_base;
+            delete updatePayload.company_entity;
+          }
+          if (employeesSalaryTierMissing) {
+            delete updatePayload.salary_tier;
+          }
+          const { error } = await supabase.from('employees').update(updatePayload).eq('id', fields.id);
+          if (error) throw error;
+          say('Employee record updated.');
+        } else if (fields.applicant_id && employeesExtendedMissing) {
+          const { error } = await supabase.rpc('convert_applicant_to_employee', {
+            p_applicant_id: fields.applicant_id,
+            p_employee_no: fields.employee_no,
+            p_department: fields.department,
+            p_position: fields.position,
+            p_employment_status: fields.employment_status,
+            p_join_date: fields.join_date,
+            p_notes: fields.notes
+          });
+          if (error) throw error;
+          say('Candidate added to Employee Directory.');
+        } else {
+          const insertPayload = { ...fields, is_active: isEmployeeActive(fields) };
+          delete insertPayload.id;
+          insertPayload.updated_at = nowIso;
+          if (employeesV8Missing) {
+            delete insertPayload.home_base;
+            delete insertPayload.company_entity;
+          }
+          if (employeesSalaryTierMissing) {
+            delete insertPayload.salary_tier;
+          }
+          const { error } = await supabase.from('employees').upsert(insertPayload, { onConflict: 'employee_no' });
+          if (error) throw error;
+          if (fields.applicant_id) {
+            await supabase.from('applicants').update({ stage: 'hired', updated_at: nowIso }).eq('id', fields.applicant_id);
+          }
+          say('Employee record saved to Employee Directory.');
         }
-        const { error } = await supabase.from('employees').update(updatePayload).eq('id', fields.id);
-        if (error) throw error;
-        say('Employee record updated.');
-      } else if (fields.applicant_id && employeesExtendedMissing) {
-        const { error } = await supabase.rpc('convert_applicant_to_employee', {
-          p_applicant_id: fields.applicant_id,
-          p_employee_no: fields.employee_no,
-          p_department: fields.department,
-          p_position: fields.position,
-          p_employment_status: fields.employment_status,
-          p_join_date: fields.join_date,
-          p_notes: fields.notes
+        logWorkspaceActivity({
+          module: 'employees',
+          action: actionType,
+          status: 'success',
+          target_type: 'employee',
+          target_id: String(fields.employee_no || fields.id || ''),
+          summary: `${fields.id ? 'Perbarui' : 'Tambah'} karyawan ${fields.full_name || ''} (${fields.employee_no || ''})`.trim(),
+          details: { department: fields.department, position: fields.position, status: fields.employment_status }
         });
-        if (error) throw error;
-        say('Candidate added to Employee Directory.');
-      } else {
-        const insertPayload = { ...fields, is_active: isEmployeeActive(fields) };
-        delete insertPayload.id;
-        insertPayload.updated_at = nowIso;
-        if (employeesV8Missing) {
-          delete insertPayload.home_base;
-          delete insertPayload.company_entity;
-        }
-        if (employeesSalaryTierMissing) {
-          delete insertPayload.salary_tier;
-        }
-        const { error } = await supabase.from('employees').upsert(insertPayload, { onConflict: 'employee_no' });
-        if (error) throw error;
-        if (fields.applicant_id) {
-          await supabase.from('applicants').update({ stage: 'hired', updated_at: nowIso }).eq('id', fields.applicant_id);
-        }
-        say('Employee record saved to Employee Directory.');
+        invalidateWorkspaceSlices(['employees', 'applicants']);
+        await loadView('employees', true);
+      } catch (err) {
+        logWorkspaceActivity({
+          module: 'employees',
+          action: actionType,
+          status: 'failed',
+          target_type: 'employee',
+          target_id: String(fields.employee_no || fields.id || ''),
+          summary: `Gagal ${fields.id ? 'memperbarui' : 'menambahkan'} karyawan ${fields.employee_no || ''}`.trim(),
+          error_message: formatAppError(err, 'Gagal menyimpan data karyawan.')
+        });
+        throw err;
       }
-      invalidateWorkspaceSlices(['employees', 'applicants']);
-      await loadView('employees', true);
     }
   });
 }
@@ -5941,6 +6134,14 @@ function bindEmployeeEdit() {
         if (isDemoMode || !supabase) {
           employees = employees.filter(e => e.id !== employee.id);
           invalidateWorkspaceSlices(['employees']);
+          logWorkspaceActivity({
+            module: 'employees',
+            action: 'delete_employee',
+            status: 'success',
+            target_type: 'employee',
+            target_id: String(employee.employee_no || employee.id),
+            summary: `Hapus karyawan ${employee.full_name || ''} (${employee.employee_no || ''}) [Demo]`.trim()
+          });
           say(`Deleted employee ${employee.full_name || employee.employee_no || ''}.`);
           renderEmployees();
         } else {
@@ -5948,10 +6149,27 @@ function bindEmployeeEdit() {
           if (error) throw error;
           employees = employees.filter(e => e.id !== employee.id);
           invalidateWorkspaceSlices(['employees']);
+          logWorkspaceActivity({
+            module: 'employees',
+            action: 'delete_employee',
+            status: 'success',
+            target_type: 'employee',
+            target_id: String(employee.employee_no || employee.id),
+            summary: `Hapus karyawan ${employee.full_name || ''} (${employee.employee_no || ''})`.trim()
+          });
           say(`Deleted employee ${employee.full_name || employee.employee_no || ''}.`);
           await loadView('employees', true);
         }
       } catch (error) {
+        logWorkspaceActivity({
+          module: 'employees',
+          action: 'delete_employee',
+          status: 'failed',
+          target_type: 'employee',
+          target_id: String(employee.employee_no || employee.id),
+          summary: `Gagal hapus karyawan ${employee.employee_no || ''}`,
+          error_message: formatAppError(error, 'Failed to delete employee.')
+        });
         delBtn.disabled = false;
         delBtn.textContent = 'Delete';
         say(formatAppError(error, 'Failed to delete employee.'));
@@ -6298,6 +6516,15 @@ async function syncPrintedContractToDirectory(queueKey) {
   printedContractsMap.set(queueKey, { ...printed, syncedAt: nowIso });
   savePrintedContractsMap();
   invalidateWorkspaceSlices(['employees', 'interviews', 'applicants'], { invalidateContractWorkspace: true });
+  logWorkspaceActivity({
+    module: 'pkwt',
+    action: 'apply_contract',
+    status: 'success',
+    target_type: 'contract',
+    target_id: String(historyEntry.contractNumber || historyEntry.employeeNik || ''),
+    summary: `Apply kontrak PKWT ${historyEntry.contractNumber || ''} untuk ${historyEntry.fullName || ''} (${historyEntry.employeeNik || ''})`.trim(),
+    details: { position: historyEntry.position, start: historyEntry.contractStartDate, end: historyEntry.contractEndDate }
+  });
   return historyEntry;
 }
 
@@ -6353,6 +6580,14 @@ async function cancelAppliedContract(historyId) {
     if (error) throw error;
   }
   invalidateWorkspaceSlices(['employees', 'interviews', 'applicants'], { invalidateContractWorkspace: true });
+  logWorkspaceActivity({
+    module: 'pkwt',
+    action: 'cancel_contract',
+    status: 'success',
+    target_type: 'contract',
+    target_id: String(entry.contractNumber || entry.employeeNik || entry.id),
+    summary: `Batalkan kontrak PKWT ${entry.contractNumber || ''} (${entry.fullName || ''})`.trim()
+  });
 }
 
 function getActiveUmkThreshold() {
@@ -6642,6 +6877,7 @@ function buildOpsCtx() {
     supabase,
     profile: currentAdminProfile,
     getEmployees: () => employees,
+    getPortalUsers: getPortalUsersForOps,
     getLastDelta: () => lastEmployeeDelta,
     setLastDelta: d => { lastEmployeeDelta = d; },
     getHrmsConfig: loadHrmsConnectorConfig,
@@ -6655,6 +6891,7 @@ async function renderSystemImport(opsCtx = null) {
   await mod.renderSystemImportView(content, {
     isDemoMode,
     supabase,
+    profile: currentAdminProfile,
     loadXlsxLib,
     loadStationeryLogicModule,
     loadDriverLogicModule,
@@ -8747,11 +8984,30 @@ async function renderUserManagement() {
               p_username: username,
               p_password: password
             });
-            if (error) throw error;
+            if (error) {
+              logWorkspaceActivity({
+                module: 'users',
+                action: 'reveal_pin',
+                status: 'failed',
+                target_type: 'portal_user',
+                target_id: username,
+                summary: `Gagal lihat PIN user ${username}`,
+                error_message: formatAppError(error, 'PIN reveal failed.')
+              });
+              throw error;
+            }
             if (maskEl) {
               maskEl.textContent = revealedPin || '—';
               maskEl.dataset.revealed = 'true';
             }
+            logWorkspaceActivity({
+              module: 'users',
+              action: 'reveal_pin',
+              status: 'success',
+              target_type: 'portal_user',
+              target_id: username,
+              summary: `Lihat PIN user ${username}`
+            });
             say('PIN revealed.');
           }
         });
@@ -8768,9 +9024,31 @@ async function renderUserManagement() {
           employees,
           menuPermissionsMap: userMenuPermissions,
           onSave: async fields => {
-            await saveUserWithPermissions(fields, user);
-            say(`Updated user ${fields.full_name}.`);
-            await loadView('userManagement');
+            try {
+              await saveUserWithPermissions(fields, user);
+              logWorkspaceActivity({
+                module: 'users',
+                action: 'update_user',
+                status: 'success',
+                target_type: 'portal_user',
+                target_id: String(fields.nik || user.username || ''),
+                summary: `Perbarui user ${fields.full_name} (${fields.nik})`,
+                details: { role: fields.role }
+              });
+              say(`Updated user ${fields.full_name}.`);
+              await loadView('userManagement');
+            } catch (err) {
+              logWorkspaceActivity({
+                module: 'users',
+                action: 'update_user',
+                status: 'failed',
+                target_type: 'portal_user',
+                target_id: String(fields.nik || user.username || ''),
+                summary: `Gagal perbarui user ${fields.nik || user.username}`,
+                error_message: formatAppError(err, 'Failed to update user.')
+              });
+              throw err;
+            }
           }
         });
         return;
@@ -8802,9 +9080,26 @@ async function renderUserManagement() {
             delete nextPerms[permKey];
             await persistUserMenuPermissions(nextPerms).catch(() => {});
           }
+          logWorkspaceActivity({
+            module: 'users',
+            action: 'delete_user',
+            status: 'success',
+            target_type: 'portal_user',
+            target_id: username,
+            summary: `Hapus akses user ${user?.display_name || username}`
+          });
           say('User removed.');
           await loadView('userManagement');
         } catch (err) {
+          logWorkspaceActivity({
+            module: 'users',
+            action: 'delete_user',
+            status: 'failed',
+            target_type: 'portal_user',
+            target_id: username,
+            summary: `Gagal hapus akses user ${username}`,
+            error_message: formatAppError(err, 'Failed to remove user.')
+          });
           say(formatAppError(err, 'Failed to remove user.'));
         }
       }
@@ -8822,9 +9117,31 @@ async function renderUserManagement() {
           if (migrationMissing) {
             throw new Error('Run SQL migration v2/v3 in Supabase SQL Editor first.');
           }
-          await saveUserWithPermissions(fields, null);
-          say(`Added user ${fields.full_name}.`);
-          await loadView('userManagement');
+          try {
+            await saveUserWithPermissions(fields, null);
+            logWorkspaceActivity({
+              module: 'users',
+              action: 'create_user',
+              status: 'success',
+              target_type: 'portal_user',
+              target_id: String(fields.nik || ''),
+              summary: `Tambah user ${fields.full_name} (${fields.nik})`,
+              details: { role: fields.role }
+            });
+            say(`Added user ${fields.full_name}.`);
+            await loadView('userManagement');
+          } catch (err) {
+            logWorkspaceActivity({
+              module: 'users',
+              action: 'create_user',
+              status: 'failed',
+              target_type: 'portal_user',
+              target_id: String(fields.nik || ''),
+              summary: `Gagal tambah user ${fields.nik || ''}`,
+              error_message: formatAppError(err, 'Failed to add user.')
+            });
+            throw err;
+          }
         }
       });
     });
@@ -9328,17 +9645,7 @@ async function loadView(view, forceRefresh = false) {
     }
   }
 
-  const opsCtx = {
-    isDemoMode,
-    supabase,
-    profile: currentAdminProfile,
-    getEmployees: () => employees,
-    getLastDelta: () => lastEmployeeDelta,
-    setLastDelta: d => { lastEmployeeDelta = d; },
-    getHrmsConfig: loadHrmsConnectorConfig,
-    onSaveHrmsConfig: saveHrmsConnectorConfig,
-    onHrmsConfigUpdated: cfg => { hrmsConnectorConfig = cfg; }
-  };
+  const opsCtx = buildOpsCtx();
 
   const resolveOpsDomainForView = v => {
     if (v.startsWith('stationery')) return 'stationery';
@@ -9531,6 +9838,7 @@ async function openAdmin(session, { fromSessionRestore = false } = {}) {
   if (fromSessionRestore && cachedProfile?.userId === session.user.id) {
     activeView = initialRouteView || 'dashboard';
     prewarmModuleForView(activeView);
+    void loadHrmsConnectorConfig().catch(() => {});
     await loadUserMenuPermissions(false, { backgroundRefresh: true }).catch(() => {});
     applyAdminProfileUi(cachedProfile);
     loginView.classList.add('hidden');
@@ -9551,6 +9859,7 @@ async function openAdmin(session, { fromSessionRestore = false } = {}) {
     supabase.rpc('is_portal_admin'),
     resolveAdminProfileFromServer(session),
     loadUserMenuPermissions(true).catch(() => {}),
+    loadHrmsConnectorConfig().catch(() => {}),
     prewarmDashboard
   ]);
   if (error) {
@@ -9640,9 +9949,26 @@ $('#login-form').addEventListener('submit', async event => {
     });
     if (error) throw error;
     await openAdmin(data.session, { fromSessionRestore: false });
+    logWorkspaceActivity({
+      module: 'auth',
+      action: 'login',
+      status: 'success',
+      target_type: 'admin_session',
+      target_id: normalizedUser,
+      summary: `Login workspace (${normalizedUser})`
+    });
     $('#login-pin').value = '';
   } catch (error) {
     console.error('NIK/PIN login failed:', error);
+    logWorkspaceActivity({
+      module: 'auth',
+      action: 'login_failed',
+      status: 'failed',
+      target_type: 'admin_session',
+      target_id: normalizedUser,
+      summary: `Login gagal (${normalizedUser})`,
+      error_message: formatAppError(error, 'Sign in failed.')
+    }, { isDemoMode, supabase, profile: { username: normalizedUser, employeeNik: normalizedUser, displayName: normalizedUser } });
     errorBox.textContent = formatAppError(error, 'Sign in failed. Please check your Employee NIK and PIN.');
   } finally {
     button.disabled = false;
@@ -9656,6 +9982,23 @@ $('#admin-nav').addEventListener('click', event => {
 });
 
 $('#logout-btn').addEventListener('click', () => {
+  const actorSnapshot = currentAdminProfile ? { ...currentAdminProfile } : null;
+  const logBeforeSignOut = actorSnapshot
+    ? Promise.race([
+        loadActivityLogModule().then(mod => mod.recordWorkspaceActivity(
+          { isDemoMode, supabase, profile: actorSnapshot },
+          {
+            module: 'auth',
+            action: 'logout',
+            status: 'success',
+            target_type: 'admin_session',
+            target_id: String(actorSnapshot.employeeNik || actorSnapshot.username || ''),
+            summary: `Logout workspace (${actorSnapshot.displayName || actorSnapshot.username || 'Admin'})`
+          }
+        )),
+        new Promise(resolve => setTimeout(resolve, 900))
+      ]).catch(() => {})
+    : Promise.resolve();
   localStorage.removeItem(SESSION_PROFILE_KEY);
   invalidateDataCache();
   workspaceIndexesCache = null;
@@ -9678,7 +10021,9 @@ $('#logout-btn').addEventListener('click', () => {
   $('#login-pin').value = '';
   const loginButton = $('#login-form button[type="submit"]');
   if (loginButton) { loginButton.disabled = false; loginButton.textContent = 'Sign In ↗'; }
-  supabase?.auth.signOut({ scope: 'local' }).catch(() => {});
+  void logBeforeSignOut.finally(() => {
+    supabase?.auth.signOut({ scope: 'local' }).catch(() => {});
+  });
   clearAllWorkspaceCache().catch(() => {});
 });
 
@@ -9807,6 +10152,7 @@ async function init() {
   if (isDemoMode) {
     activeView = resolveInitialViewFromLocation();
     prewarmModuleForView(activeView);
+    void loadHrmsConnectorConfig().catch(() => {});
     await loadUserMenuPermissions(true).catch(() => {});
     const demoNonRoot = (() => {
       try { return new URLSearchParams(location.search).get('nonroot') === '1'; }

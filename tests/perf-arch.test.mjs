@@ -1163,4 +1163,66 @@ test('Phase 30: Modular facade code-splitting, v25 hydration & slim domains, sel
   assert.equal(mealHydrated.grandTotalCombinedAmount, 13500);
 });
 
+test('Phase 31: SQL v26 batch upload fix, RLS hardening, System Settings activity log, Cloud Relay Post authorization, and secret hygiene', async () => {
+  const facadeText = readText('assets/js/ops-views.js');
+  assert.ok(Buffer.byteLength(facadeText, 'utf8') < 8 * 1024, 'ops-views.js facade must remain < 8 KB');
+  const opsMod = await import('../assets/js/ops-views.js');
+  assert.equal(Object.keys(opsMod).length, 34, 'ops-views.js facade must preserve exact 34 exports');
+
+  const sqlV26 = readText('database/migrations/20261222_hrga_v26_upload_fix_logs_hrms_post.sql');
+  assert.ok(sqlV26.includes('CREATE OR REPLACE FUNCTION public.ingest_attendance_batch_rpc'), 'v26 must update ingest_attendance_batch_rpc');
+  assert.ok(!/UPDATE\s+_v20_raw_punches\b/i.test(sqlV26), 'v26 must not execute bare UPDATE on _v20_raw_punches');
+  assert.ok(sqlV26.includes('portal_settings_public_portal_read'), 'v26 must restrict anon portal_settings access');
+  assert.ok(sqlV26.includes('CREATE TABLE IF NOT EXISTS public.workspace_activity_logs'));
+  assert.ok(sqlV26.includes('log_workspace_activity_rpc') && sqlV26.includes('list_workspace_activity_logs_rpc'));
+
+  const edgeProxyTs = readText('supabase/functions/hrms-proxy/index.ts');
+  assert.ok(edgeProxyTs.includes('isCallerAllowedToPost') && edgeProxyTs.includes('FORBIDDEN_POST'));
+  assert.ok(edgeProxyTs.includes('post_attendance') && edgeProxyTs.includes('post_leave'));
+  assert.ok(edgeProxyTs.includes('postAttendanceViaGasRpc') && edgeProxyTs.includes('postLeavesViaGasRpc'));
+
+  const serverJs = readText('server.js');
+  assert.ok(serverJs.includes('/api/hrms/post-attendance') && serverJs.includes('/api/hrms/post-leave'));
+
+  const settingsJs = readText('assets/js/views/ops-settings-views.js');
+  const staffJs = readText('assets/js/views/ops-staff-views.js');
+  const attJs = readText('assets/js/views/ops-att-views.js');
+  const stkJs = readText('assets/js/views/ops-stationery-views.js');
+  const drvJs = readText('assets/js/views/ops-driver-views.js');
+  const adminJs = readText('assets/js/admin.js');
+
+  assert.ok(settingsJs.includes('data-tab="logs"') && settingsJs.includes('id="ops-logs-tbody"'));
+  assert.ok(settingsJs.includes('id="set-hrms-post-mode"') && settingsJs.includes('id="set-hrms-post-users-list"'));
+  assert.ok(adminJs.includes('id="post-hrms-employees"') && adminJs.includes('canUserPostToHrms'));
+  assert.ok(staffJs.includes('id="ops-srep-post-hrms"') && staffJs.includes('canUserPostToHrms'));
+  assert.ok(attJs.includes('id="ops-leave-post-hrms"') && attJs.includes('canUserPostToHrms'));
+  assert.ok(!/const\s+\w+\s*=\s*buildHrmsLeavePostPayload\(/.test(attJs), 'ops-att-views must destructure { entries } from buildHrmsLeavePostPayload');
+
+  // Ensure none of the view modules directly chain .rpc(...).catch or .from(...).catch
+  const allViewsText = [settingsJs, staffJs, attJs, stkJs, drvJs, adminJs].join('\n');
+  assert.ok(!/\.\s*(?:rpc|from)\s*\([^)]*\)\s*\.\s*catch\s*\(/m.test(allViewsText));
+
+  // Verify zero accidental secret tokens inside source files
+  const scanDirs = ['assets/js', 'database/migrations', 'supabase', 'docs', 'scripts'];
+  const secretMarkers = ['sbp_' + 'fc1506', '2VvsOOs', 'postgres.' + 'osjikdsebniwnzancsjl'];
+  for (const relDir of scanDirs) {
+    const absDir = path.join(ROOT, relDir);
+    if (!fs.existsSync(absDir)) continue;
+    const walk = dir => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, ent.name);
+        if (ent.isDirectory()) walk(p);
+        else {
+          const txt = fs.readFileSync(p, 'utf8');
+          for (const m of secretMarkers) {
+            assert.ok(!txt.includes(m), `Secret marker found in ${path.relative(ROOT, p)}`);
+          }
+        }
+      }
+    };
+    walk(absDir);
+  }
+});
+
+
 

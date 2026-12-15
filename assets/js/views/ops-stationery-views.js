@@ -15,6 +15,7 @@ import {
   enhanceSearchableSelect,
   renderChunkedRows
 } from '../common.js?v=20261124-hrga-workspace-22';
+import { recordWorkspaceActivity } from '../activity-log.js?v=20261124-hrga-workspace-22';
 import {
   OPS_SETTINGS_KEY,
   STATIONERY_PLAN_MANUAL_KEY,
@@ -458,9 +459,27 @@ export async function renderStationeryInputView(host, ctx) {
       state.stationeryMovements = result.ledger;
       await persistStockDrafts(result.drafts);
       syncOpsStateCache(state, ctx);
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'delete_stock_order',
+        status: 'success',
+        target_type: 'stock_order',
+        target_id: String(ord.order_no || ord.id || ''),
+        summary: `Hapus order ATK ${ord.order_no || ''}`,
+        details: { department: ord.department, status: ord.status, item_count: ord.item_count || 0 }
+      });
       await renderStationeryInputView(host, ctx);
       showInlineBanner(host, `Order ${ord.order_no} berhasil dihapus.`, 'ok');
     } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'delete_stock_order',
+        status: 'failed',
+        target_type: 'stock_order',
+        target_id: String(ord.order_no || ord.id || ''),
+        summary: `Gagal hapus order ATK ${ord.order_no || ''}`,
+        error_message: formatAppError(err, 'Gagal menghapus order ATK.')
+      });
       showInlineBanner(host, formatAppError(err, `Gagal menghapus order ${ord.order_no}.`), 'error');
     }
   };
@@ -522,9 +541,27 @@ export async function renderStationeryInputView(host, ctx) {
         ];
         await persistStockDrafts(nextDrafts);
       }
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'unpost_stock_order',
+        status: 'success',
+        target_type: 'stock_order',
+        target_id: String(ord.order_no || ''),
+        summary: `Unpost order ATK ${ord.order_no || ''} menjadi Draft`,
+        details: { department: ord.department, item_count: ord.item_count || 0 }
+      });
       await renderStationeryInputView(host, ctx);
       showInlineBanner(host, `Order ${ord.order_no} di-unpost menjadi Draft.`, 'ok');
     } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'unpost_stock_order',
+        status: 'failed',
+        target_type: 'stock_order',
+        target_id: String(ord.order_no || ''),
+        summary: `Gagal unpost order ATK ${ord.order_no || ''}`,
+        error_message: formatAppError(err, 'Gagal unpost order ATK.')
+      });
       showInlineBanner(host, formatAppError(err, `Gagal unpost order ${ord.order_no}.`), 'error');
     }
   };
@@ -998,10 +1035,28 @@ export async function renderStationeryInputView(host, ctx) {
           String(d.order_no || '') !== String(draftPayload.order_no)
         );
         await persistStockDrafts([draftPayload, ...others]);
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'save_stock_draft',
+          status: 'success',
+          target_type: 'stock_order',
+          target_id: String(draftPayload.order_no || draftPayload.id || ''),
+          summary: `Simpan draft order ATK ${draftPayload.order_no} (${draftPayload.lines.length} item)`,
+          details: { department: draftPayload.department, tx_type: draftPayload.tx_type, count: draftPayload.lines.length }
+        });
         closeModal();
         await renderStationeryInputView(host, ctx);
         showInlineBanner(host, `Draft ${draftPayload.order_no} (${draftPayload.lines.length} item) tersimpan.`, 'ok');
       } catch (err) {
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'save_stock_draft',
+          status: 'failed',
+          target_type: 'stock_order',
+          target_id: String(collected.targetOrderNo || ''),
+          summary: `Gagal simpan draft order ATK ${collected.targetOrderNo || ''}`,
+          error_message: formatAppError(err, 'Gagal menyimpan draft order.')
+        });
         errBox.textContent = formatAppError(err, 'Gagal menyimpan draft order.');
         if (draftBtn) { draftBtn.disabled = false; draftBtn.textContent = 'Simpan Draft'; }
       }
@@ -1070,10 +1125,28 @@ export async function renderStationeryInputView(host, ctx) {
           state.stationeryMovements = res.ledger;
           await persistStockDrafts(nextDrafts);
         }
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'post_stock_order',
+          status: 'success',
+          target_type: 'stock_order',
+          target_id: String(collected.targetOrderNo || ''),
+          summary: `Post order ATK ${collected.targetOrderNo} (${res.entries.length} item · ${collected.department})`,
+          details: { department: collected.department, tx_type: collected.txType, count: res.entries.length }
+        });
         closeModal();
         await renderStationeryInputView(host, ctx);
         showInlineBanner(host, `Order ${collected.targetOrderNo} berhasil di-Post (${res.entries.length} item · ${collected.department}).`, 'ok');
       } catch (err) {
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'post_stock_order',
+          status: 'failed',
+          target_type: 'stock_order',
+          target_id: String(collected.targetOrderNo || ''),
+          summary: `Gagal post order ATK ${collected.targetOrderNo || ''}`,
+          error_message: formatAppError(err, 'Transaksi ditolak.')
+        });
         errBox.textContent = formatAppError(err, 'Transaksi ditolak.');
         if (postBtn) { postBtn.disabled = false; postBtn.textContent = 'Post'; }
       }
@@ -2466,9 +2539,27 @@ export async function renderStationeryReportsView(host, ctx) {
     const nextDrafts = [record, ...prRecords.filter(d => d.id !== draftId)];
     try {
       await persistPrDrafts(nextDrafts);
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'save_pr_draft',
+        status: 'success',
+        target_type: 'purchase_requisition',
+        target_id: String(code || draftId),
+        summary: `Simpan draft PR ${code} (${buyItemCount} item beli)`,
+        details: { title, purchase_period: purchasePeriod, buy_item_count: buyItemCount }
+      });
       await renderStationeryReportsView(host, ctx);
       showInlineBanner(host, `Draft "${code} — ${title}" berhasil disimpan.`, 'ok');
     } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'save_pr_draft',
+        status: 'failed',
+        target_type: 'purchase_requisition',
+        target_id: String(code || draftId),
+        summary: `Gagal simpan draft PR ${code}`,
+        error_message: formatAppError(err, 'Gagal menyimpan draft PR.')
+      });
       showInlineBanner(host, `Gagal menyimpan draft PR: ${formatAppError(err)}`, 'error');
     }
   });
@@ -2502,9 +2593,27 @@ export async function renderStationeryReportsView(host, ctx) {
       await persistPrDrafts(nextRecords);
       host._prWorkingDraft = structuredClone(postedRecord);
       host._prEditingDecisionIds = new Set();
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'post_pr',
+        status: 'success',
+        target_type: 'purchase_requisition',
+        target_id: String(postedRecord.draftCode || prId),
+        summary: `Post Purchase Requisition ${postedRecord.draftCode}`,
+        details: { title: postedRecord.title, buy_item_count: postedRecord.buyItemCount || 0 }
+      });
       await renderStationeryReportsView(host, ctx);
       showInlineBanner(host, `Purchase Requisition "${postedRecord.draftCode}" berhasil di-Post.`, 'ok');
     } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'post_pr',
+        status: 'failed',
+        target_type: 'purchase_requisition',
+        target_id: String(postedRecord.draftCode || prId),
+        summary: `Gagal post PR ${postedRecord.draftCode || ''}`,
+        error_message: formatAppError(err, 'Gagal memposting PR.')
+      });
       if (postBtn) {
         postBtn.disabled = false;
         postBtn.textContent = 'Posting PR';
@@ -2532,9 +2641,26 @@ export async function renderStationeryReportsView(host, ctx) {
         host._prWorkingDraft = structuredClone(unlocked);
         host._prEditingDecisionIds = new Set();
       }
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'unpost_pr',
+        status: 'success',
+        target_type: 'purchase_requisition',
+        target_id: String(unlocked.draftCode || unlocked.id),
+        summary: `Unpost PR ${unlocked.draftCode} menjadi Draft`
+      });
       await renderStationeryReportsView(host, ctx);
       showInlineBanner(host, `Purchase Requisition "${unlocked.draftCode}" di-unpost menjadi Draft.`, 'ok');
     } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'unpost_pr',
+        status: 'failed',
+        target_type: 'purchase_requisition',
+        target_id: String(target.draftCode || target.id),
+        summary: `Gagal unpost PR ${target.draftCode || ''}`,
+        error_message: formatAppError(err, 'Gagal unpost PR.')
+      });
       showInlineBanner(host, `Gagal unpost PR: ${formatAppError(err)}`, 'error');
     }
   };
@@ -2568,9 +2694,26 @@ export async function renderStationeryReportsView(host, ctx) {
     }
     try {
       await persistPrDrafts(nextDrafts);
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'delete_pr_draft',
+        status: 'success',
+        target_type: 'purchase_requisition',
+        target_id: String(target.draftCode || id),
+        summary: `Hapus draft PR ${target.draftCode || id}`
+      });
       await renderStationeryReportsView(host, ctx);
       showInlineBanner(host, 'Draft Purchase Requisition dihapus.', 'ok');
     } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'delete_pr_draft',
+        status: 'failed',
+        target_type: 'purchase_requisition',
+        target_id: String(target.draftCode || id),
+        summary: `Gagal hapus draft PR ${target.draftCode || id}`,
+        error_message: formatAppError(err, 'Gagal menghapus draft PR.')
+      });
       showInlineBanner(host, `Gagal menghapus draft PR: ${formatAppError(err)}`, 'error');
     }
   };
@@ -3124,10 +3267,26 @@ export async function renderStationeryMaterialsView(host, ctx) {
     btn.disabled = true;
     btn.textContent = 'Mereset...';
     try {
-      await clearStationeryStockAndMovementsAction(ctx);
+      const res = await clearStationeryStockAndMovementsAction(ctx);
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'reset_atk_stock',
+        status: 'success',
+        target_type: 'stationery_stock',
+        summary: `Reset saldo & transaksi ATK (${res?.clearedItems || 0} item)`,
+        details: { cleared_items: res?.clearedItems || 0 }
+      });
       await renderStationeryMaterialsView(host, ctx);
       showInlineBanner(host, 'Seluruh transaksi ATK dan saldo stok berhasil dikosongkan ke 0 (Daftar Material tetap aman).', 'ok');
     } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'reset_atk_stock',
+        status: 'failed',
+        target_type: 'stationery_stock',
+        summary: 'Gagal reset stok & transaksi ATK',
+        error_message: formatAppError(err, 'Gagal mereset stok ATK.')
+      });
       showInlineBanner(host, formatAppError(err, 'Gagal mereset stok ATK.'), 'error');
     }
   });
@@ -3191,9 +3350,27 @@ export async function renderStationeryMaterialsView(host, ctx) {
         await savePortalSettingsBatch(ctx.supabase, [{ key: STATIONERY_MATERIAL_META_KEY, value: nextMeta }]);
         syncOpsStateCache(state, ctx);
       }
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'add_material',
+        status: 'success',
+        target_type: 'stationery_item',
+        target_id: rawCode,
+        summary: `Tambah material ATK ${rawCode} — ${rawName}`,
+        details: { unit, purchase_unit: pUnit, conversion_qty: convQty, warehouse_capacity: warehouseCapacity }
+      });
       await renderStationeryMaterialsView(host, ctx);
       showInlineBanner(host, `Material "${rawCode} — ${rawName}" berhasil ditambahkan.`, 'ok');
     } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'add_material',
+        status: 'failed',
+        target_type: 'stationery_item',
+        target_id: rawCode,
+        summary: `Gagal tambah material ATK ${rawCode}`,
+        error_message: formatAppError(err, 'Gagal menambahkan material.')
+      });
       showInlineBanner(host, formatAppError(err, 'Gagal menambahkan material.'), 'error');
       if (btn) { btn.disabled = false; btn.textContent = 'Tambah Material'; }
     }
@@ -3303,10 +3480,28 @@ export async function renderStationeryMaterialsView(host, ctx) {
           warehouse_capacity: nextCap
         } : it);
         await persistMaterialUpdate(updatedList);
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'edit_material',
+          status: 'success',
+          target_type: 'stationery_item',
+          target_id: nextCode,
+          summary: `Perbarui material ATK ${nextCode} — ${nextName}`,
+          details: { unit: nextUnit, purchase_unit: nextPUnit, conversion_qty: nextConv, warehouse_capacity: nextCap }
+        });
         closeModal();
         await renderStationeryMaterialsView(host, ctx);
         showInlineBanner(host, `Material "${nextCode} — ${nextName}" berhasil diperbarui (Kapasitas Gudang: ${nextCap > 0 ? `${nextCap} ${nextUnit}` : 'Tak Terbatas'}).`, 'ok');
       } catch (err) {
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'edit_material',
+          status: 'failed',
+          target_type: 'stationery_item',
+          target_id: nextCode,
+          summary: `Gagal perbarui material ATK ${nextCode}`,
+          error_message: formatAppError(err, 'Gagal menyimpan perubahan material.')
+        });
         errBox.textContent = formatAppError(err, 'Gagal menyimpan perubahan material.');
         saveBtn.disabled = false;
         saveBtn.textContent = 'Simpan Perubahan';
@@ -3382,10 +3577,27 @@ export async function renderStationeryMaterialsView(host, ctx) {
         host.dataset.deptSavedId = dept.id;
         state.stationeryDepartments = departments.map(d => d.id === dept.id ? { ...d, dept_code: code, name } : d);
         await persistDepartmentsState();
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'edit_atk_dept',
+          status: 'success',
+          target_type: 'stationery_department',
+          target_id: code,
+          summary: `Perbarui departemen ATK ${code} — ${name}`
+        });
         closeModal();
         await renderStationeryMaterialsView(host, ctx);
         showInlineBanner(host, `Departemen "${code} — ${name}" berhasil diperbarui.`, 'ok');
       } catch (err) {
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'edit_atk_dept',
+          status: 'failed',
+          target_type: 'stationery_department',
+          target_id: code,
+          summary: `Gagal perbarui departemen ATK ${code}`,
+          error_message: formatAppError(err, 'Gagal menyimpan perubahan departemen.')
+        });
         errBox.textContent = formatAppError(err, 'Gagal menyimpan perubahan departemen.');
         saveBtn.disabled = false;
         saveBtn.textContent = 'Simpan Perubahan';
@@ -3503,6 +3715,15 @@ export async function renderStationeryMaterialsView(host, ctx) {
           }
         }
         closeModal();
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'delete_material',
+          status: 'success',
+          target_type: 'stationery_item',
+          target_id: String(item.item_code || item.id),
+          summary: `Hapus material ATK ${item.item_code} — ${item.item_name}`,
+          details: { removed_movements: res.removedMovementCount || 0 }
+        });
         await renderStationeryMaterialsView(host, ctx);
         showInlineBanner(
           host,
@@ -3512,6 +3733,15 @@ export async function renderStationeryMaterialsView(host, ctx) {
           'ok'
         );
       } catch (err) {
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'delete_material',
+          status: 'failed',
+          target_type: 'stationery_item',
+          target_id: String(item.item_code || item.id),
+          summary: `Gagal hapus material ATK ${item.item_code}`,
+          error_message: formatAppError(err, 'Gagal menghapus material.')
+        });
         errBox.textContent = formatAppError(err, 'Gagal menghapus material.');
         delConfirmBtn.disabled = false;
         delConfirmBtn.textContent = 'Hapus Material';
@@ -3557,9 +3787,26 @@ export async function renderStationeryMaterialsView(host, ctx) {
       host.dataset.deptSavedId = newDept.id;
       state.stationeryDepartments = [...departments, newDept];
       await persistDepartmentsState();
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'add_atk_dept',
+        status: 'success',
+        target_type: 'stationery_department',
+        target_id: code,
+        summary: `Tambah departemen ATK ${code} — ${name}`
+      });
       await renderStationeryMaterialsView(host, ctx);
       showInlineBanner(host, `Departemen "${code} — ${name}" berhasil ditambahkan.`, 'ok');
     } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'stationery',
+        action: 'add_atk_dept',
+        status: 'failed',
+        target_type: 'stationery_department',
+        target_id: code,
+        summary: `Gagal tambah departemen ATK ${code}`,
+        error_message: formatAppError(err, 'Gagal menambahkan departemen.')
+      });
       showInlineBanner(host, formatAppError(err, 'Gagal menambahkan departemen.'), 'error');
       if (btn) { btn.disabled = false; btn.textContent = 'Tambah Departemen'; }
     }
@@ -3580,11 +3827,29 @@ export async function renderStationeryMaterialsView(host, ctx) {
         return;
       }
       try {
+        const targetDept = departments.find(d => d.id === id);
         state.stationeryDepartments = departments.filter(d => d.id !== id);
         await persistDepartmentsState();
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'delete_atk_dept',
+          status: 'success',
+          target_type: 'stationery_department',
+          target_id: String(targetDept?.dept_code || id),
+          summary: `Hapus departemen ATK ${targetDept?.dept_code || ''} ${targetDept?.name || id}`.trim()
+        });
         await renderStationeryMaterialsView(host, ctx);
         showInlineBanner(host, 'Departemen berhasil dihapus.', 'ok');
       } catch (err) {
+        void recordWorkspaceActivity(ctx, {
+          module: 'stationery',
+          action: 'delete_atk_dept',
+          status: 'failed',
+          target_type: 'stationery_department',
+          target_id: String(id),
+          summary: `Gagal hapus departemen ATK ${id}`,
+          error_message: formatAppError(err, 'Gagal menghapus departemen.')
+        });
         showInlineBanner(host, formatAppError(err, 'Gagal menghapus departemen.'), 'error');
       }
     }

@@ -1145,3 +1145,62 @@
 - [x] **Sub-Segment 5.2 (Stamping, Audit Secret, Build, Lint & Live Server)**:
   - `node scripts/stamp-version.mjs` 2× idempoten, `npm run lint`, `npm run build`, audit 0 kebocoran secret, `compile_applet` + `lint_applet`, restart dev server, dan verifikasi live HTTP port 3000 (`200 OK`).
 
+---
+
+## Phase 31: Audit Menyeluruh, Perbaikan Upload Batch, Log Aktivitas di System Settings, Cloud Relay HRMS Post Mode & Optimasi Ringan
+
+### Segment 0: Temuan Audit Frontend, Backend PostgreSQL & Live HRMS GAS (`osjikdsebniwnzancsjl`)
+- [x] **Sub-Segment 0.1 (Akar Masalah Error Upload `UPDATE requires a WHERE clause`)**:
+  - Audit 56 fungsi PostgreSQL pada schema `public` menunjukkan tepat 1 pernyataan `UPDATE` tanpa klausa `WHERE`, yaitu pada `public.ingest_attendance_batch_rpc` (migrasi `v25`, baris `UPDATE _v20_raw_punches SET is_legend = ..., reject_reason = ...;`) yang diblokir `pg_safeupdate` Supabase meskipun menargetkan temporary table.
+  - **Solusi**: Memindahkan perhitungan `is_legend` dan `reject_reason` langsung ke CTE `parsed_raw` di dalam `INSERT INTO _v20_raw_punches` (menghilangkan `UPDATE` tanpa `WHERE` sekaligus mempercepat eksekusi batch).
+- [x] **Sub-Segment 0.2 (Hardening RLS `portal_settings` & Audit Fungsi Bisnis)**:
+  - Ditemukan policy live `portal_settings_read_all` (`SELECT` publik `USING (true)`) yang mengekspos 20 key termasuk kredensial `hrms_connector_config_v1` kepada `anon`. Diperketat menjadi 7 key publik portal kandidat saja (`application_positions`, `ktp_ocr_enabled`, `job_vacancies_config`, `apply_form_schema`, `recruitment_scoring_config`, `stage2_form_schema`, `default_master_revision`) sementara admin terotentikasi tetap memakai `portal_settings_admin_read`.
+  - Diperiksa modul Rekrutmen, PKWT, Employee Directory, Absensi/Staff Report/Annual Leave, Driver/Vehicle, Stationery/ATK, dan User Management serta kontrak arsitektur `ops-views.js` (wajib `< 8 KB` & tepat 34 ekspor).
+- [x] **Sub-Segment 0.3 (Pemetaan Live HRMS GAS RPC untuk Mode Post via Cloud Relay)**:
+  - `getEmployees` / `updateEmployee` / `addEmployee` (Employee Directory), `uploadAbsensiData(token, { bulan, tahun, rows })` + `saveAbsensi` (Rekap Absensi bulanan), serta `getCutiKaryawan(token, {})` + `saveCutiKaryawan(token, payload)` (Annual Leave) sudah tersedia di endpoint live HRMS GAS sehingga Post Mode Cloud Relay (`supabase/functions/hrms-proxy/index.ts` & parity `server.js` + `docs/hrms-sync-apps-script.gs`) langsung berjalan tanpa memaksa deploy ulang Apps Script.
+- [x] **Plan Eksekusi Phase 31**:
+  1. **Segment 1 — Migrasi SQL `v26` (`20261222_hrga_v26_upload_fix_logs_hrms_post.sql`)**: Perbaiki `ingest_attendance_batch_rpc` (hilangkan `UPDATE` tanpa `WHERE`), perketat RLS `portal_settings`, tambahkan tabel `workspace_activity_logs` + indeks + RLS + RPC `log_workspace_activity_rpc` & `list_workspace_activity_logs_rpc`, lalu verifikasi transaksi uji langsung di PostgreSQL live.
+  2. **Segment 2 — Activity Log Terpusat (`assets/js/activity-log.js`) + Tab "Log Aktivitas" di System Settings**: Catat aktivitas penting dan status keberhasilan (`success`/`failed`) beserta redaksi secret otomatis di Live & Demo Mode, serta tampilkan UI bersih & terfilter di System Settings.
+  3. **Segment 3 — Cloud Relay HRMS Post Mode (Employee Directory, Rekap Absensi & Annual Leave)**: Tambahkan kontrol hak akses fleksibel di System Settings (`postAccessMode`: `'root_admin_only'` default vs `'selected_users'` dengan daftar user dari `list_portal_users`), validasi otorisasi & hidrasi kredensial server-side di `hrms-proxy/index.ts` & `server.js`, deploy Edge Function `hrms-proxy`, dan pasang tombol Post Mode yang bersih di Employee Directory, Staff Reports, dan Annual Leave.
+  4. **Segment 4 — Perbaikan Audit & Optimasi Ringan**: Unifikasi `buildOpsCtx()` di `admin.js`, pastikan hidrasi password HRMS & paritas Live/Demo, rapikan render tanpa duplikasi/panduan berlebih, serta jaga `ops-views.js` `< 8 KB` dan tepat 34 ekspor.
+  5. **Segment 5 — Pengujian, Build/Lint, Stamp Versi & Audit Keamanan**: Tambah tes unit & arsitektur (`tests/ops-logic.test.mjs`, `tests/perf-arch.test.mjs`), jalankan `stamp-version.mjs` 2×, `npm run build`, audit secret & chain `.catch()`, `compile_applet` + `lint_applet`, dan verifikasi live server.
+
+### Segment 1: Migrasi SQL `v26` (Perbaikan Upload Batch, RLS `portal_settings` & `workspace_activity_logs`)
+- [x] **Sub-Segment 1.1 (`database/migrations/20261222_hrga_v26_upload_fix_logs_hrms_post.sql`)**:
+  - Memindahkan kalkulasi `is_legend` dan `reject_reason` ke CTE `parsed_raw` di dalam `INSERT INTO _v20_raw_punches` pada `ingest_attendance_batch_rpc` sehingga meniadakan `UPDATE` tanpa `WHERE` yang ditolak `pg_safeupdate`.
+  - Menghapus `portal_settings_read_all` (`qual: true`) dan menggantinya dengan `portal_settings_public_portal_read` terbatas pada 7 key portal kandidat publik sehingga kredensial `hrms_connector_config_v1` tidak dapat dibaca secara anonim.
+  - Membuat tabel `public.workspace_activity_logs`, 3 indeks pencarian, policy RLS `workspace_activity_logs_admin_all`, serta RPC `log_workspace_activity_rpc` (dengan pembersihan key sensitif server-side) dan `list_workspace_activity_logs_rpc`.
+- [x] **Sub-Segment 1.2 (Deploy & Verifikasi Live Database)**:
+  - Migrasi `v26` berhasil dideploy (`201`).
+  - Uji transaksi `BEGIN ... ROLLBACK` terhadap `ingest_attendance_batch_rpc` (baris legenda, baris kosong, & tap valid) berjalan tanpa error `UPDATE requires a WHERE clause`.
+  - Uji `log_workspace_activity_rpc` & `list_workspace_activity_logs_rpc` mengembalikan status `ok: true` dengan redaksi field `password`; verifikasi akses REST anonim pada `hrms_connector_config_v1` mengembalikan `[]` sementara `application_positions` tetap terbaca.
+
+### Segment 2: Sistem Log Aktivitas Terpusat & Tab Log di System Settings
+- [x] **Sub-Segment 2.1 (`assets/js/activity-log.js` & `assets/js/views/ops-settings-views.js`)**:
+  - Membuat modul terpusat `assets/js/activity-log.js` dengan dukungan mode Live Supabase (`log_workspace_activity_rpc` / `list_workspace_activity_logs_rpc`) dan fallback Demo (`hrga_demo_activity_logs_v1`) serta pembersihan field sensitif otomatis (`sanitizeActivityDetails`).
+  - Menambahkan tab **"Log Aktivitas"** (`data-tab="logs"`) di `Operations & Formulas` (System Settings) lengkap dengan filter modul, status (`Semua` / `Berhasil` / `Gagal`), pencarian teks, dan paginasi tanpa elemen UI panduan/telemetri yang mengganggu.
+- [x] **Sub-Segment 2.2 (Instrumentasi Seluruh Modul Utama)**:
+  - Menginstrumentasi aksi penting beserta status `success` dan `failed` beserta pesan error di `admin.js` (Login/Logout, Add/Edit/Delete/Import/Pull/Post Employee Directory, Apply/Cancel PKWT, User Management), `admin-system-import.js` (Candidate/Lead/DISC/ATK/Vacancies/Driver import), `ops-settings-views.js` (HRMS config, meal override, save/reset settings, purge absensi), `ops-att-views.js` (upload batch, resolusi eksepsi, kalender, libur kondisional, CT manual, import XLSX, tarik/post cuti HRMS), `ops-staff-views.js` (simpan/buka kunci penyesuaian absensi & post rekap absensi ke HRMS), `ops-driver-views.js` (jadwal driver, resolusi abnormal, import jadwal), dan `ops-stationery-views.js` (order stok ATK draft/post/unpost/delete, PR workflow, manajemen material/departemen, reset stok).
+
+### Segment 3: Cloud Relay HRMS Post Mode (Root Admin Default, Fleksibel di Settings)
+- [x] **Sub-Segment 3.1 (`supabase/functions/hrms-proxy/index.ts`, `server.js`, `docs/hrms-sync-apps-script.gs`)**:
+  - Memperbarui Edge Function `hrms-proxy` (deploy live ke `osjikdsebniwnzancsjl` `--no-verify-jwt`) dengan validasi JWT Bearer session, gerbang hak akses server-side `isCallerAllowedToPost` (`403 FORBIDDEN_POST`), hidrasi otomatis `webAppUrl`/`email`/`password` dari `portal_settings` (`hrms_connector_config_v1`), serta handler `postAttendanceViaGasRpc` (`post_attendance`) dan `postLeavesViaGasRpc` (`post_leave`).
+  - Menambahkan endpoint `/api/hrms/post-attendance` dan `/api/hrms/post-leave` pada `server.js` dan aksi `hrms_sync_post_attendance` / `hrms_sync_post_leave` pada `docs/hrms-sync-apps-script.gs`.
+- [x] **Sub-Segment 3.2 (UI Settings Hak Akses & Tombol Post Terpadu — `hrms-sync-logic.js`, `ops-settings-views.js`, `admin.js`, `ops-staff-views.js`, `ops-att-views.js`)**:
+  - Menambahkan pengaturan **`postAccessMode`** (`root_admin_only` default | `selected_users`) dan checklist **`postAllowedNiks`** (user dari `list_portal_users`) di System Settings → **Integrasi HRMS**.
+  - Memasang tombol Post Cloud Relay yang muncul sesuai otorisasi `canUserPostToHrms`:
+    1. **Employee Directory** (`#post-hrms-employees` di `admin.js`): menarik snapshot HRMS, menghitung diff update/tambah (`buildHrmsDirectoryPostItems`), meminta konfirmasi, dan mengirim batch via `api/hrms/post`.
+    2. **Staff Absensi Report** (`#ops-srep-post-hrms` di `ops-staff-views.js`): mengonfirmasi dan mengirim rekap bulanan (`buildHrmsAttendanceRecapPostPayload`) via `api/hrms/post-attendance`.
+    3. **Annual Leave** (`#ops-leave-post-hrms` di `ops-att-views.js`): memfilter data cuti per entitas/periode dan mengirim via `api/hrms/post-leave` (dengan destructuring `{ entries = [] }` yang tepat dari `buildHrmsLeavePostPayload`).
+
+### Segment 4: Audit & Optimasi Ringan
+- [x] **Sub-Segment 4.1 (`admin.js`, `ops-views.js`, `ops-staff-views.js`, `ops-att-views.js`)**:
+  - Menyatukan builder `buildOpsCtx()` dengan `getPortalUsers: getPortalUsersForOps` di `admin.js`, meneruskan `profile: currentAdminProfile` ke `renderSystemImport`, melakukan prewarm non-blocking `loadHrmsConnectorConfig()` saat `openAdmin` / `init`, dan meniadakan request RPC tambahan saat render tombol Post di Employee Directory maupun Staff Reports.
+  - Memastikan `assets/js/ops-views.js` tetap ramping (< 8 KB) dengan tepat 34 ekspor, nol rantai langsung `.rpc(...).catch(...)` / `.from(...).catch(...)`, serta antarmuka bersih tanpa panduan berlebih.
+
+### Segment 5: Pengujian, Stamping Versi, Audit Keamanan & Verifikasi Live
+- [x] **Sub-Segment 5.1 (Suite Tes, Build, Lint & Stamp Versi)**:
+  - Menambahkan unit & architectural test Phase 31 di `tests/ops-logic.test.mjs` dan `tests/perf-arch.test.mjs`.
+  - Menjalankan `node scripts/stamp-version.mjs` 2× berturut-turut (idempoten), `node --test tests/*.mjs`, `npm run build` (`esbuild`), `compile_applet`, `lint_applet`, audit 0 kebocoran secret di repo, restart dev server, dan verifikasi live HTTP `200 OK` di port `3000`.
+
+

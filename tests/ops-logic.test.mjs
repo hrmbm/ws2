@@ -4696,6 +4696,121 @@ test('Staff Report compact UM/Ex format, no UM/Ex on Sunday/Holiday piket, and y
   assert.ok(workspaceCss.includes('.stf-matrix-table tbody td.stf-col-sun'));
 });
 
+test('Phase 31: Centralized activity log sanitization and HRMS Cloud Relay Post Mode helpers', async () => {
+  const {
+    sanitizeActivityDetails,
+    buildActivityLogEntry
+  } = await import('../assets/js/activity-log.js');
+  const {
+    normalizeHrmsConnectorConfig,
+    canUserPostToHrms,
+    buildHrmsDirectoryPostItems,
+    buildHrmsAttendanceRecapPostPayload,
+    buildHrmsLeavePostPayload
+  } = await import('../assets/js/hrms-sync-logic.js');
+
+  // 1. Secret redaction & activity log normalization
+  const cleanDetails = sanitizeActivityDetails({
+    department: 'HRGA',
+    password: 'super-secret-password',
+    pin: '123456',
+    nested: { apiKey: 'abc', token: 'jwt', Authorization: 'Bearer xyz', count: 12 }
+  });
+  assert.equal(cleanDetails.department, 'HRGA');
+  assert.equal(cleanDetails.password, undefined);
+  assert.equal(cleanDetails.pin, undefined);
+  assert.deepEqual(cleanDetails.nested, { count: 12 });
+
+  const logEntry = buildActivityLogEntry(
+    { profile: { username: 'st 210608', employeeNik: 'st 210608', displayName: 'Diana' } },
+    { module: 'hrms', action: 'post_attendance', status: 'error', summary: 'Gagal post', errorMessage: 'HTTP 502', details: { password: 'x', ok: 1 } }
+  );
+  assert.equal(logEntry.status, 'failed');
+  assert.equal(logEntry.actor_nik, 'ST 210608');
+  assert.equal(logEntry.error_message, 'HTTP 502');
+  assert.deepEqual(logEntry.details, { ok: 1 });
+
+  // 2. Flexible HRMS Post access gate (Root Admin default + selected_users override)
+  const cfgRootOnly = normalizeHrmsConnectorConfig({
+    webAppUrl: 'https://script.google.com/macros/s/test/exec',
+    postAccessMode: 'root_admin_only',
+    postAllowedNiks: ['st 250112']
+  });
+  assert.equal(cfgRootOnly.postAccessMode, 'root_admin_only');
+  assert.deepEqual(cfgRootOnly.postAllowedNiks, ['ST 250112']);
+  assert.equal(canUserPostToHrms({ isRootAdmin: true, employeeNik: 'ST 210608' }, cfgRootOnly), true);
+  assert.equal(canUserPostToHrms({ isRootAdmin: false, employeeNik: 'ST 250112' }, cfgRootOnly), false);
+
+  const cfgSelected = normalizeHrmsConnectorConfig({
+    postAccessMode: 'selected_users',
+    postAllowedNiks: ['ST 250112', 'st 250112', 'ST 260101']
+  });
+  assert.deepEqual(cfgSelected.postAllowedNiks, ['ST 250112', 'ST 260101']);
+  assert.equal(canUserPostToHrms({ isRootAdmin: false, employeeNik: 'st250112' }, cfgSelected), true);
+  assert.equal(canUserPostToHrms({ isRootAdmin: false, employeeNik: 'ST 999999' }, cfgSelected), false);
+  assert.equal(canUserPostToHrms({ isRootAdmin: true, employeeNik: 'ST 210608' }, cfgSelected), true);
+
+  // 3. Employee Directory diff -> Post items
+  const dirPlan = buildHrmsDirectoryPostItems(
+    [
+      { employee_no: 'ST 1001', full_name: 'BUDI', department: 'IT', position: 'STAFF', employment_status: 'TETAP', home_base: 'PASURUAN', company_entity: 'MITRA' },
+      { employee_no: 'ST 1002', full_name: 'SARI', department: 'HR', position: 'ADMIN', employment_status: 'KONTRAK', home_base: 'SURABAYA', company_entity: 'REHOLZ' }
+    ],
+    [
+      { _rowNumber: 2, NIK: 'ST 1001', NAMA: 'BUDI', DEPARTEMENT: 'PRODUKSI', JABATAN: 'STAFF', STATUS: 'TETAP', PT: 'MITRA' }
+    ],
+    []
+  );
+  assert.equal(dirPlan.counts.updateCount, 1);
+  assert.equal(dirPlan.counts.addCount, 1);
+  assert.equal(dirPlan.items[0].action, 'update');
+  assert.equal(dirPlan.items[1].action, 'add');
+
+  // 4. Staff Attendance Recap Post payload
+  const attRecap = buildHrmsAttendanceRecapPostPayload(
+    {
+      summaries: [
+        {
+          employee_no: 'ST 1001',
+          employee_name: 'BUDI',
+          department: 'IT',
+          counts: { S: 1, I: 0, A: 0, T: 2, PA: 0, CT: 1, PC: 0, L: 0, DS: 0, CI: 3 }
+        }
+      ]
+    },
+    '2026-12'
+  );
+  assert.equal(attRecap.bulan, 'DESEMBER');
+  assert.equal(attRecap.tahun, '2026');
+  assert.equal(attRecap.count, 1);
+  assert.equal(attRecap.rows[0][0], 'BULAN');
+  assert.equal(attRecap.entries[0].t, 2);
+  assert.equal(attRecap.entries[0].keterangan, 'CI:3');
+
+  // 5. Annual Leave Post payload
+  const leavePayload = buildHrmsLeavePostPayload([
+    {
+      employee_no: 'ST 1002',
+      employee_name: 'SARI',
+      pt_entity: 'REHOLZ',
+      join_date: '2024-03-10',
+      renewal_date: '2026-03-10',
+      annual_quota: 12,
+      cuti_bersama_used: 4,
+      remaining_leave: 6,
+      period_label: '2026',
+      diambil_dates: ['2026-12-10', { date: '2026-12-08' }],
+      pc_dates: ['2026-12-02']
+    }
+  ]);
+  assert.equal(leavePayload.count, 1);
+  assert.equal(leavePayload.entries[0].department, 'RADIN');
+  assert.equal(leavePayload.entries[0].ct1, '2026-12-08');
+  assert.equal(leavePayload.entries[0].ct2, '2026-12-10');
+  assert.equal(leavePayload.entries[0].terbitCutiBaru, '10/03/26');
+});
+
+
 
 
 

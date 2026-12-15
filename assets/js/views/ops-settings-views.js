@@ -10,7 +10,9 @@ import {
   getLocalTodayIso,
   isEmployeeActive,
   formatDmyDash,
-  verifyPinRevealPassword
+  verifyPinRevealPassword,
+  isRootAdminAccount,
+  normalizeLoginIdentifier
 } from '../workspace-logic.js?v=20261124-hrga-workspace-22';
 import {
   normalizeOpsSettings
@@ -22,8 +24,15 @@ import {
 } from '../common.js?v=20261124-hrga-workspace-22';
 import {
   HRMS_CONNECTOR_SETTINGS_KEY,
-  normalizeHrmsConnectorConfig
+  normalizeHrmsConnectorConfig,
+  canUserPostToHrms
 } from '../hrms-sync-logic.js?v=20261124-hrga-workspace-22';
+import {
+  ACTIVITY_MODULE_LABELS,
+  fetchWorkspaceActivityLogs,
+  formatActivityTimestamp,
+  recordWorkspaceActivity
+} from '../activity-log.js?v=20261124-hrga-workspace-22';
 import {
   OPS_SETTINGS_KEY,
   STATIONERY_DEPTS_KEY,
@@ -132,6 +141,7 @@ export async function renderOpsSettingsView(host, ctx) {
           <button type="button" class="tab-btn ${activeTab === 'cuti' ? 'active' : ''}" data-tab="cuti">Cuti Policy</button>
           <button type="button" class="tab-btn ${activeTab === 'stationery' ? 'active' : ''}" data-tab="stationery">Stationery &amp; Departemen</button>
           <button type="button" class="tab-btn ${activeTab === 'hrms' ? 'active' : ''}" data-tab="hrms">Integrasi HRMS</button>
+          <button type="button" class="tab-btn ${activeTab === 'logs' ? 'active' : ''}" data-tab="logs">Log Aktivitas</button>
         </div>
       </div>
 
@@ -624,6 +634,100 @@ export async function renderOpsSettingsView(host, ctx) {
             </div>
           </div>
         </div>
+
+        <div class="ops-subbox" style="margin-top:16px">
+          <div class="ops-head" style="margin-bottom:8px">
+            <div>
+              <h4>Hak Akses Mode Post ke HRMS (Cloud Relay)</h4>
+            </div>
+            ${!isRootAdminAccount(ctx.profile || {}) ? '<span class="pill">Dikelola Root Admin</span>' : ''}
+          </div>
+          <div class="ops-form-grid">
+            <label class="ops-field">
+              <span>Kebijakan Akses Post Data Matang (Directory, Rekap Absensi, Annual Leave)</span>
+              <select id="set-hrms-post-mode" class="input" ${!isRootAdminAccount(ctx.profile || {}) ? 'disabled' : ''}>
+                <option value="root_admin_only" ${hrmsCfg.postAccessMode !== 'selected_users' ? 'selected' : ''}>Hanya Root Admin (Default)</option>
+                <option value="selected_users" ${hrmsCfg.postAccessMode === 'selected_users' ? 'selected' : ''}>Root Admin + Admin Terpilih</option>
+              </select>
+            </label>
+            <div class="ops-field">
+              <span>Status Akses Akun Anda</span>
+              <div style="padding:8px 0">
+                ${canUserPostToHrms(ctx.profile, hrmsCfg)
+                  ? '<span class="pill green">Diizinkan Post ke HRMS</span>'
+                  : '<span class="pill muted">Pull Saja (Belum Diizinkan Post)</span>'}
+              </div>
+            </div>
+          </div>
+          <div id="set-hrms-post-users-wrap" class="${hrmsCfg.postAccessMode === 'selected_users' ? '' : 'hidden'}" style="margin-top:10px">
+            <div id="set-hrms-post-users-list" class="ops-form-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 7: LOG AKTIVITAS -->
+      <div class="card ops-card ${activeTab === 'logs' ? '' : 'hidden'}" data-panel="logs">
+        <div class="ops-head">
+          <div>
+            <h3>Log Aktivitas Workspace</h3>
+          </div>
+          <div class="ops-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="ops-logs-refresh">Muat Ulang</button>
+          </div>
+        </div>
+        <div class="ops-form-grid" style="margin-top:12px">
+          <label class="ops-field">
+            <span>Status</span>
+            <select id="ops-logs-status" class="input">
+              <option value="all">Semua Status</option>
+              <option value="success">Berhasil</option>
+              <option value="failed">Gagal</option>
+            </select>
+          </label>
+          <label class="ops-field">
+            <span>Modul</span>
+            <select id="ops-logs-module" class="input">
+              <option value="all">Semua Modul</option>
+              ${Object.entries(ACTIVITY_MODULE_LABELS).map(([k, lbl]) => `<option value="${esc(k)}">${esc(lbl)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="ops-field">
+            <span>Cari Pengguna / Ringkasan / Error</span>
+            <input id="ops-logs-search" type="search" class="input" placeholder="Ketik NIK, nama, aksi, atau pesan error…">
+          </label>
+          <label class="ops-field">
+            <span>Baris per Halaman</span>
+            <select id="ops-logs-limit" class="input">
+              <option value="25">25 baris</option>
+              <option value="50" selected>50 baris</option>
+              <option value="100">100 baris</option>
+            </select>
+          </label>
+        </div>
+        <div class="table-wrap" style="margin-top:12px">
+          <table data-no-filter="true">
+            <thead>
+              <tr>
+                <th>Waktu</th>
+                <th>Pengguna</th>
+                <th>Modul</th>
+                <th>Aktivitas</th>
+                <th>Status</th>
+                <th>Ringkasan &amp; Detail</th>
+              </tr>
+            </thead>
+            <tbody id="ops-logs-tbody">
+              <tr><td colspan="6" class="empty">Memuat log aktivitas…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="ops-logs-pager" class="ops-head" style="margin-top:10px">
+          <span id="ops-logs-summary" class="muted"></span>
+          <div class="ops-actions">
+            <button type="button" class="btn btn-sm btn-secondary" id="ops-logs-prev" disabled>&lt; Prev</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="ops-logs-next" disabled>Next &gt;</button>
+          </div>
+        </div>
       </div>
 
       <!-- DANGER ZONE: PURGE UPLOADED ATTENDANCE -->
@@ -667,12 +771,76 @@ export async function renderOpsSettingsView(host, ctx) {
     });
   });
 
-  const collectHrmsConfigFromForm = () => normalizeHrmsConnectorConfig({
-    webAppUrl: hrmsUrlInput?.value || '',
-    email: hrmsEmailInput?.value || '',
-    password: hrmsPassInput?.value ?? '',
-    updatedAt: new Date().toISOString()
+  const isCallerRoot = isRootAdminAccount(ctx.profile || {});
+  const postModeSel = host.querySelector('#set-hrms-post-mode');
+  const postUsersWrap = host.querySelector('#set-hrms-post-users-wrap');
+  const postUsersList = host.querySelector('#set-hrms-post-users-list');
+  const allowedNikSet = new Set((hrmsCfg.postAllowedNiks || []).map(x => normalizeLoginIdentifier(x)));
+
+  const loadPostUsersList = async () => {
+    if (!postUsersList) return;
+    let users = [];
+    if (typeof ctx.getPortalUsers === 'function') {
+      try {
+        users = await ctx.getPortalUsers();
+      } catch {
+        users = [];
+      }
+    } else if (!ctx.isDemoMode && typeof ctx.supabase?.rpc === 'function') {
+      const res = await safeRpcCall(ctx.supabase, 'list_portal_users');
+      users = Array.isArray(res?.data) ? res.data : [];
+    }
+    const nonRootUsers = (Array.isArray(users) ? users : []).filter(u => !isRootAdminAccount(u));
+    if (!nonRootUsers.length) {
+      postUsersList.innerHTML = '<div class="muted" style="grid-column:1/-1">Belum ada admin non-root terdaftar. Root Admin selalu memiliki akses Post ke HRMS.</div>';
+      return;
+    }
+    postUsersList.innerHTML = nonRootUsers.map(u => {
+      const nikVal = String(u.employee_nik || u.username || '').trim();
+      const normNik = normalizeLoginIdentifier(nikVal);
+      const checked = allowedNikSet.has(normNik) || allowedNikSet.has(normalizeLoginIdentifier(u.username || ''));
+      return `
+        <label class="ops-check" style="margin:0">
+          <input type="checkbox" class="set-hrms-post-user-cb" value="${esc(nikVal)}" ${checked ? 'checked' : ''} ${!isCallerRoot ? 'disabled' : ''}>
+          <span><b>${esc(nikVal)}</b> — ${esc(u.display_name || '-')} <small class="muted">(${esc(u.role || 'Admin')})</small></span>
+        </label>
+      `;
+    }).join('');
+  };
+
+  postModeSel?.addEventListener('change', () => {
+    const showList = postModeSel.value === 'selected_users';
+    postUsersWrap?.classList.toggle('hidden', !showList);
+    if (showList && !postUsersList?.dataset.loaded) {
+      postUsersList.dataset.loaded = '1';
+      void loadPostUsersList();
+    }
   });
+  if (hrmsCfg.postAccessMode === 'selected_users') {
+    if (postUsersList) postUsersList.dataset.loaded = '1';
+    void loadPostUsersList();
+  }
+
+  const collectHrmsConfigFromForm = () => {
+    let postAccessMode = hrmsCfg.postAccessMode || 'root_admin_only';
+    let postAllowedNiks = Array.isArray(hrmsCfg.postAllowedNiks) ? [...hrmsCfg.postAllowedNiks] : [];
+    if (isCallerRoot && postModeSel) {
+      postAccessMode = postModeSel.value === 'selected_users' ? 'selected_users' : 'root_admin_only';
+      if (postUsersList?.dataset.loaded === '1') {
+        postAllowedNiks = [...host.querySelectorAll('.set-hrms-post-user-cb:checked')]
+          .map(cb => cb.value)
+          .filter(Boolean);
+      }
+    }
+    return normalizeHrmsConnectorConfig({
+      webAppUrl: hrmsUrlInput?.value || '',
+      email: hrmsEmailInput?.value || '',
+      password: hrmsPassInput?.value ?? '',
+      postAccessMode,
+      postAllowedNiks,
+      updatedAt: new Date().toISOString()
+    });
+  };
 
   host.querySelector('#ops-hrms-save-only')?.addEventListener('click', async () => {
     const saveBtn = host.querySelector('#ops-hrms-save-only');
@@ -691,13 +859,115 @@ export async function renderOpsSettingsView(host, ctx) {
         syncOpsStateCache(state, ctx);
       }
       ctx.onHrmsConfigUpdated?.(nextHrms);
-      showInlineBanner(host, 'Kredensial penghubung HRMS tersimpan. Sinkronisasi di Employee Directory akan otomatis memakai konfigurasi ini.', 'ok');
+      void recordWorkspaceActivity(ctx, {
+        module: 'hrms',
+        action: 'save_hrms_connector',
+        status: 'success',
+        target_type: 'portal_settings',
+        target_id: HRMS_CONNECTOR_SETTINGS_KEY,
+        summary: `Menyimpan konektor HRMS (Mode Post: ${nextHrms.postAccessMode === 'selected_users' ? `Admin Terpilih (${nextHrms.postAllowedNiks.length})` : 'Root Admin Only'})`,
+        details: { postAccessMode: nextHrms.postAccessMode, allowedCount: nextHrms.postAllowedNiks.length, hasUrl: Boolean(nextHrms.webAppUrl) }
+      });
+      showInlineBanner(host, 'Kredensial & izin Mode Post HRMS tersimpan.', 'ok');
     } catch (err) {
-      showInlineBanner(host, formatAppError(err, 'Gagal menyimpan kredensial HRMS.'), 'error');
+      const msg = formatAppError(err, 'Gagal menyimpan kredensial HRMS.');
+      void recordWorkspaceActivity(ctx, {
+        module: 'hrms',
+        action: 'save_hrms_connector',
+        status: 'failed',
+        summary: 'Gagal menyimpan kredensial HRMS',
+        error_message: msg
+      });
+      showInlineBanner(host, msg, 'error');
     } finally {
       if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Simpan Kredensial HRMS'; }
     }
   });
+
+  let logsOffset = 0;
+  let logsTotal = 0;
+  let logsSearchTimer = null;
+  const loadAndRenderActivityLogs = async () => {
+    const tbody = host.querySelector('#ops-logs-tbody');
+    const summaryEl = host.querySelector('#ops-logs-summary');
+    const prevBtn = host.querySelector('#ops-logs-prev');
+    const nextBtn = host.querySelector('#ops-logs-next');
+    if (!tbody) return;
+    const statusVal = host.querySelector('#ops-logs-status')?.value || 'all';
+    const moduleVal = host.querySelector('#ops-logs-module')?.value || 'all';
+    const queryVal = host.querySelector('#ops-logs-search')?.value || '';
+    const limitVal = Number(host.querySelector('#ops-logs-limit')?.value || 50) || 50;
+
+    tbody.innerHTML = '<tr><td colspan="6" class="empty">Memuat log aktivitas…</td></tr>';
+    try {
+      const res = await fetchWorkspaceActivityLogs(ctx, {
+        limit: limitVal,
+        offset: logsOffset,
+        module: moduleVal,
+        status: statusVal,
+        query: queryVal
+      });
+      const rows = Array.isArray(res?.rows) ? res.rows : [];
+      logsTotal = Number(res?.total || 0);
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="empty">Belum ada log aktivitas sesuai filter.</td></tr>';
+      } else {
+        tbody.innerHTML = rows.map(r => {
+          const modLbl = ACTIVITY_MODULE_LABELS[r.module] || r.module || 'system';
+          const actorName = r.actor_name || r.actor_username || r.actor_nik || 'System';
+          const actorNik = r.actor_nik || r.actor_username || '';
+          const statusPill = r.status === 'failed'
+            ? '<span class="pill danger">Gagal</span>'
+            : '<span class="pill green">Berhasil</span>';
+          const errHtml = r.error_message ? `<div class="text-danger"><small>${esc(r.error_message)}</small></div>` : '';
+          const targetHtml = r.target_id ? ` <small class="muted">(${esc(r.target_id)})</small>` : '';
+          return `
+            <tr>
+              <td class="nowrap"><small>${esc(formatActivityTimestamp(r.created_at))}</small></td>
+              <td><b>${esc(actorName)}</b>${actorNik ? `<br><small class="muted"><code>${esc(actorNik)}</code></small>` : ''}</td>
+              <td><span class="pill">${esc(modLbl)}</span></td>
+              <td><code>${esc(r.action || '-')}</code></td>
+              <td>${statusPill}</td>
+              <td>${esc(r.summary || '-')}${targetHtml}${errHtml}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+      const startRow = logsTotal ? logsOffset + 1 : 0;
+      const endRow = Math.min(logsTotal, logsOffset + rows.length);
+      if (summaryEl) summaryEl.textContent = `Menampilkan ${startRow}–${endRow} dari ${logsTotal} aktivitas`;
+      if (prevBtn) prevBtn.disabled = logsOffset <= 0;
+      if (nextBtn) nextBtn.disabled = logsOffset + limitVal >= logsTotal;
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty text-danger">${esc(formatAppError(err, 'Gagal memuat log aktivitas.'))}</td></tr>`;
+    }
+  };
+
+  host.querySelector('#ops-logs-refresh')?.addEventListener('click', () => void loadAndRenderActivityLogs());
+  host.querySelector('#ops-logs-status')?.addEventListener('change', () => { logsOffset = 0; void loadAndRenderActivityLogs(); });
+  host.querySelector('#ops-logs-module')?.addEventListener('change', () => { logsOffset = 0; void loadAndRenderActivityLogs(); });
+  host.querySelector('#ops-logs-limit')?.addEventListener('change', () => { logsOffset = 0; void loadAndRenderActivityLogs(); });
+  host.querySelector('#ops-logs-search')?.addEventListener('input', () => {
+    logsOffset = 0;
+    clearTimeout(logsSearchTimer);
+    logsSearchTimer = setTimeout(() => void loadAndRenderActivityLogs(), 220);
+  });
+  host.querySelector('#ops-logs-prev')?.addEventListener('click', () => {
+    const limitVal = Number(host.querySelector('#ops-logs-limit')?.value || 50) || 50;
+    logsOffset = Math.max(0, logsOffset - limitVal);
+    void loadAndRenderActivityLogs();
+  });
+  host.querySelector('#ops-logs-next')?.addEventListener('click', () => {
+    const limitVal = Number(host.querySelector('#ops-logs-limit')?.value || 50) || 50;
+    if (logsOffset + limitVal < logsTotal) {
+      logsOffset += limitVal;
+      void loadAndRenderActivityLogs();
+    }
+  });
+
+  if (activeTab === 'logs') {
+    void loadAndRenderActivityLogs();
+  }
 
   host.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -706,6 +976,9 @@ export async function renderOpsSettingsView(host, ctx) {
       host.dataset.opsSetTab = nextTab;
       host.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === nextTab));
       host.querySelectorAll('[data-panel]').forEach(panel => panel.classList.toggle('hidden', panel.dataset.panel !== nextTab));
+      if (nextTab === 'logs') {
+        void loadAndRenderActivityLogs();
+      }
     });
   });
 
@@ -922,10 +1195,24 @@ export async function renderOpsSettingsView(host, ctx) {
     state.staffMealOverrides = nextList;
     if (ctx.isDemoMode) saveDemoOpsState(state);
     else {
-      await ctx.supabase.from('staff_meal_overrides').upsert(row, { onConflict: 'employee_no,work_date' });
+      const { error } = await ctx.supabase.from('staff_meal_overrides').upsert(row, { onConflict: 'employee_no,work_date' });
+      if (error) {
+        const msg = formatAppError(error, 'Gagal menyimpan adjust uang makan.');
+        void recordWorkspaceActivity(ctx, { module: 'settings', action: 'save_meal_override', status: 'failed', target_id: nik, summary: `Gagal adjust uang makan ${empName}`, error_message: msg });
+        showInlineBanner(host, msg, 'error');
+        return;
+      }
       syncOpsStateCache(state, ctx);
       invalidateStaffRpcCaches();
     }
+    void recordWorkspaceActivity(ctx, {
+      module: 'settings',
+      action: 'save_meal_override',
+      status: 'success',
+      target_type: 'staff_meal_overrides',
+      target_id: row.id,
+      summary: `Adjust uang makan ${empName} (${workDate}): ${eligible ? 'Dapat' : 'Tidak Dapat'}`
+    });
     await renderOpsSettingsView(host, ctx);
     showInlineBanner(host, `Adjust uang makan ${empName} (${workDate}) tersimpan.`, 'ok');
   });
@@ -936,10 +1223,16 @@ export async function renderOpsSettingsView(host, ctx) {
       state.staffMealOverrides = (state.staffMealOverrides || []).filter(m => m.id !== id);
       if (ctx.isDemoMode) saveDemoOpsState(state);
       else {
-        await ctx.supabase.from('staff_meal_overrides').delete().eq('id', id);
+        const { error } = await ctx.supabase.from('staff_meal_overrides').delete().eq('id', id);
+        if (error) {
+          void recordWorkspaceActivity(ctx, { module: 'settings', action: 'delete_meal_override', status: 'failed', target_id: id, summary: 'Gagal menghapus adjust uang makan', error_message: formatAppError(error) });
+          showInlineBanner(host, formatAppError(error, 'Gagal menghapus adjust uang makan.'), 'error');
+          return;
+        }
         syncOpsStateCache(state, ctx);
         invalidateStaffRpcCaches();
       }
+      void recordWorkspaceActivity(ctx, { module: 'settings', action: 'delete_meal_override', status: 'success', target_id: id, summary: `Menghapus adjust uang makan (${id})` });
       renderOpsSettingsView(host, ctx);
     });
   });
@@ -950,12 +1243,15 @@ export async function renderOpsSettingsView(host, ctx) {
     else {
       const { error } = await savePortalSettingsBatch(ctx.supabase, [{ key: OPS_SETTINGS_KEY, value: state.settings }]);
       if (error) {
-        showInlineBanner(host, `Gagal mereset pengaturan: ${formatAppError(error)}`, 'error');
+        const msg = formatAppError(error);
+        void recordWorkspaceActivity(ctx, { module: 'settings', action: 'reset_ops_settings', status: 'failed', summary: 'Gagal mereset konfigurasi ke default', error_message: msg });
+        showInlineBanner(host, `Gagal mereset pengaturan: ${msg}`, 'error');
         return;
       }
       invalidateOpsDomain(['settings']);
       syncOpsStateCache(state, ctx);
     }
+    void recordWorkspaceActivity(ctx, { module: 'settings', action: 'reset_ops_settings', status: 'success', summary: 'Mengembalikan seluruh konfigurasi System Settings ke default' });
     await renderOpsSettingsView(host, ctx);
     showInlineBanner(host, 'Seluruh parameter dikembalikan ke standar default.', 'ok');
   });
@@ -1247,10 +1543,27 @@ export async function renderOpsSettingsView(host, ctx) {
         syncOpsStateCache(state, ctx);
       }
       ctx.onHrmsConfigUpdated?.(nextHrms);
+      void recordWorkspaceActivity(ctx, {
+        module: 'settings',
+        action: 'save_ops_settings',
+        status: 'success',
+        target_type: 'portal_settings',
+        target_id: OPS_SETTINGS_KEY,
+        summary: `Menyimpan konfigurasi System Settings (${host.dataset.opsSetTab || 'schedules'})`,
+        details: { postAccessMode: nextHrms.postAccessMode, deptCount: state.stationeryDepartments.length }
+      });
       await renderOpsSettingsView(host, ctx);
       showInlineBanner(host, 'Seluruh konfigurasi berhasil disimpan.', 'ok');
     } catch (err) {
-      showInlineBanner(host, formatAppError(err, 'Periksa input pengaturan sebelum menyimpan.'), 'error');
+      const msg = formatAppError(err, 'Periksa input pengaturan sebelum menyimpan.');
+      void recordWorkspaceActivity(ctx, {
+        module: 'settings',
+        action: 'save_ops_settings',
+        status: 'failed',
+        summary: 'Gagal menyimpan konfigurasi System Settings',
+        error_message: msg
+      });
+      showInlineBanner(host, msg, 'error');
     }
   });
 
@@ -1262,13 +1575,31 @@ export async function renderOpsSettingsView(host, ctx) {
       message: 'Seluruh riwayat batch upload, log mentah absensi, dan antrean pengecualian akan dihapus permanen. Penyesuaian manual HR yang terkonfirmasi dan pemetaan alias NIK tetap dipertahankan. Masukkan password otorisasi untuk melanjutkan.',
       confirmLabel: 'Hapus Semua Upload Attendance',
       onConfirm: async pwd => {
-        const res = await purgeUploadedAttendanceData(ctx, pwd);
-        await renderOpsSettingsView(host, ctx);
-        showInlineBanner(
-          host,
-          `Semua data upload attendance berhasil dihapus (${Number(res?.deleted_events || 0)} log absensi & ${Number(res?.deleted_batches || 0)} batch upload).`,
-          'ok'
-        );
+        try {
+          const res = await purgeUploadedAttendanceData(ctx, pwd);
+          void recordWorkspaceActivity(ctx, {
+            module: 'settings',
+            action: 'purge_uploaded_attendance',
+            status: 'success',
+            summary: `Menghapus seluruh data upload attendance (${Number(res?.deleted_events || 0)} log, ${Number(res?.deleted_batches || 0)} batch)`,
+            details: res
+          });
+          await renderOpsSettingsView(host, ctx);
+          showInlineBanner(
+            host,
+            `Semua data upload attendance berhasil dihapus (${Number(res?.deleted_events || 0)} log absensi & ${Number(res?.deleted_batches || 0)} batch upload).`,
+            'ok'
+          );
+        } catch (err) {
+          void recordWorkspaceActivity(ctx, {
+            module: 'settings',
+            action: 'purge_uploaded_attendance',
+            status: 'failed',
+            summary: 'Gagal menghapus semua data upload attendance',
+            error_message: formatAppError(err)
+          });
+          throw err;
+        }
       }
     });
   });

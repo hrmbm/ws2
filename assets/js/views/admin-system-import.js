@@ -20,6 +20,7 @@ import {
   buildRecruitmentExportSheets,
   parseRecruitmentImportRows
 } from '../vacancy-logic.js?v=20261124-hrga-workspace-22';
+import { recordWorkspaceActivity } from '../activity-log.js?v=20261124-hrga-workspace-22';
 
 let fallbackXlsxPromise = null;
 function defaultLoadXlsxLib() {
@@ -458,9 +459,19 @@ export async function renderSystemImportView(content, ctx, opsCtx = null) {
       if (skipped) {
         candWarn.textContent = `${skipped} data duplikat (NIK & posisi sudah ada) dilewati.`;
       }
+      void recordWorkspaceActivity(ctx, {
+        module: 'import',
+        action: 'import_candidates',
+        status: 'success',
+        target_type: 'applicants',
+        summary: `Import ${toInsert.length} kandidat ke Candidate List (${skipped} duplikat dilewati)`,
+        details: { inserted: toInsert.length, skipped }
+      });
       say(`Imported ${toInsert.length} candidate(s)${skipped ? ` (${skipped} duplicate skipped)` : ''}.`);
     } catch (err) {
-      candError.textContent = formatAppError(err, 'Gagal mengimport data kandidat.');
+      const msg = formatAppError(err, 'Gagal mengimport data kandidat.');
+      void recordWorkspaceActivity(ctx, { module: 'import', action: 'import_candidates', status: 'failed', target_type: 'applicants', summary: 'Gagal import Candidate List', error_message: msg });
+      candError.textContent = msg;
     } finally {
       candSubmit.disabled = true;
       candSubmit.textContent = 'Import Candidates';
@@ -529,9 +540,19 @@ export async function renderSystemImportView(content, ctx, opsCtx = null) {
       parsedLeads = [];
       leadFile.value = '';
       leadPreview.classList.add('hidden');
+      void recordWorkspaceActivity(ctx, {
+        module: 'import',
+        action: 'import_leads',
+        status: 'success',
+        target_type: 'candidate_stage1_applications',
+        summary: `Import ${importedCount} data Lead Register`,
+        details: { inserted: importedCount }
+      });
       say(`Imported ${importedCount} lead record(s) into Lead Register.`);
     } catch (err) {
-      leadError.textContent = formatAppError(err, 'Gagal mengimport Lead Register.');
+      const msg = formatAppError(err, 'Gagal mengimport Lead Register.');
+      void recordWorkspaceActivity(ctx, { module: 'import', action: 'import_leads', status: 'failed', target_type: 'candidate_stage1_applications', summary: 'Gagal import Lead Register', error_message: msg });
+      leadError.textContent = msg;
     } finally {
       leadSubmit.disabled = true;
       leadSubmit.textContent = 'Import Leads';
@@ -654,9 +675,19 @@ export async function renderSystemImportView(content, ctx, opsCtx = null) {
       if (unmatched.length) {
         discWarn.textContent = `${unmatched.length} NIK belum terdaftar di Candidate List dilewati: ${unmatched.slice(0, 4).join(', ')}${unmatched.length > 4 ? '…' : ''}`;
       }
+      void recordWorkspaceActivity(ctx, {
+        module: 'import',
+        action: 'import_disc',
+        status: 'success',
+        target_type: 'disc_submissions',
+        summary: `Import ${importedCount} hasil DISC assessment${unmatched.length ? ` (${unmatched.length} tidak cocok)` : ''}`,
+        details: { imported: importedCount, unmatched: unmatched.length }
+      });
       say(`Imported ${importedCount} DISC assessment(s)${unmatched.length ? ` (${unmatched.length} unmatched NIK skipped)` : ''}.`);
     } catch (err) {
-      discError.textContent = formatAppError(err, 'Gagal mengimport hasil DISC assessment.');
+      const msg = formatAppError(err, 'Gagal mengimport hasil DISC assessment.');
+      void recordWorkspaceActivity(ctx, { module: 'import', action: 'import_disc', status: 'failed', target_type: 'disc_submissions', summary: 'Gagal import DISC assessment', error_message: msg });
+      discError.textContent = msg;
     } finally {
       discSubmit.disabled = true;
       discSubmit.textContent = 'Import DISC Results';
@@ -737,9 +768,18 @@ export async function renderSystemImportView(content, ctx, opsCtx = null) {
       if (res.errors?.length) {
         atkMasterWarn.textContent = `${res.errors.length} baris dilewati (${res.errors.slice(0, 2).join('; ')}).`;
       }
+      void recordWorkspaceActivity(ctx, {
+        module: 'import',
+        action: 'import_atk_master',
+        status: 'success',
+        target_type: 'stationery_items',
+        summary: `Import ${res.parsedCount} Master Item ATK (${res.insertedCount} baru, ${res.updatedCount} diperbarui)`
+      });
       say(`Master Item ATK berhasil diimport (${res.insertedCount} baru, ${res.updatedCount} diperbarui).`);
     } catch (err) {
-      atkMasterError.textContent = formatAppError(err, 'Gagal mengimport Master ATK.');
+      const msg = formatAppError(err, 'Gagal mengimport Master ATK.');
+      void recordWorkspaceActivity(ctx, { module: 'import', action: 'import_atk_master', status: 'failed', target_type: 'stationery_items', summary: 'Gagal import Master ATK', error_message: msg });
+      atkMasterError.textContent = msg;
       atkMasterSubmit.disabled = false;
     } finally {
       if (!rawAtkMasterRows.length) atkMasterSubmit.disabled = true;
@@ -833,9 +873,18 @@ export async function renderSystemImportView(content, ctx, opsCtx = null) {
       if (res.errors?.length) {
         atkMvWarn.textContent = `${res.errors.length} baris dilewati (${res.errors.slice(0, 2).join('; ')}).`;
       }
+      void recordWorkspaceActivity(ctx, {
+        module: 'import',
+        action: 'import_atk_movements',
+        status: 'success',
+        target_type: 'stationery_movements',
+        summary: `Import ${res.importedEntries.length} transaksi Stock Movement ATK`
+      });
       say(`Berhasil import ${res.importedEntries.length} transaksi ATK.`);
     } catch (err) {
-      atkMvError.textContent = formatAppError(err, 'Gagal mengimport transaksi Stock Movement ATK.');
+      const msg = formatAppError(err, 'Gagal mengimport transaksi Stock Movement ATK.');
+      void recordWorkspaceActivity(ctx, { module: 'import', action: 'import_atk_movements', status: 'failed', target_type: 'stationery_movements', summary: 'Gagal import transaksi Stock Movement ATK', error_message: msg });
+      atkMvError.textContent = msg;
       atkMvSubmit.disabled = false;
     } finally {
       if (!rawAtkMvRows.length) atkMvSubmit.disabled = true;
@@ -931,9 +980,19 @@ export async function renderSystemImportView(content, ctx, opsCtx = null) {
       parsedRecruitVacancies = [];
       recFile.value = '';
       recPreview.classList.add('hidden');
+      void recordWorkspaceActivity(ctx, {
+        module: 'import',
+        action: 'import_recruitment_vacancies',
+        status: 'success',
+        target_type: 'portal_settings',
+        summary: `Import ${count} konfigurasi lowongan /apply`,
+        details: { count, replaceAll }
+      });
       say(`Berhasil import ${count} posisi /apply ke Recruitment Settings.`);
     } catch (err) {
-      recError.textContent = formatAppError(err, 'Gagal mengimport konfigurasi /apply.');
+      const msg = formatAppError(err, 'Gagal mengimport konfigurasi /apply.');
+      void recordWorkspaceActivity(ctx, { module: 'import', action: 'import_recruitment_vacancies', status: 'failed', target_type: 'portal_settings', summary: 'Gagal import lowongan /apply', error_message: msg });
+      recError.textContent = msg;
       recSubmit.disabled = false;
     } finally {
       if (!parsedRecruitVacancies.length) recSubmit.disabled = true;
@@ -1027,7 +1086,9 @@ export async function renderSystemImportView(content, ctx, opsCtx = null) {
       }
       say(`Berhasil import ${res.importedCount} jadwal driver.`);
     } catch (err) {
-      dsError.textContent = formatAppError(err, 'Gagal mengimport jadwal driver.');
+      const msg = formatAppError(err, 'Gagal mengimport jadwal driver.');
+      void recordWorkspaceActivity(ctx, { module: 'import', action: 'import_driver_schedule', status: 'failed', target_type: 'driver_daily_schedules', summary: 'Gagal import jadwal driver', error_message: msg });
+      dsError.textContent = msg;
       dsSubmit.disabled = false;
     } finally {
       if (!rawDsRows.length) dsSubmit.disabled = true;

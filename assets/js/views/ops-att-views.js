@@ -39,8 +39,13 @@ import {
   normalizeHrmsConnectorConfig,
   hasCompleteHrmsConnectorConfig,
   callHrmsCloudRelayEndpoint,
-  warmHrmsCloudRelay
+  warmHrmsCloudRelay,
+  canUserPostToHrms,
+  buildHrmsLeavePostPayload
 } from '../hrms-sync-logic.js?v=20261124-hrga-workspace-22';
+import {
+  recordWorkspaceActivity
+} from '../activity-log.js?v=20261124-hrga-workspace-22';
 import {
   SUPABASE_URL,
   SUPABASE_PUBLISHABLE_KEY
@@ -652,6 +657,16 @@ export async function renderAttendanceUploadView(host, ctx) {
     });
 
     if (!out.ok) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'attendance',
+        action: 'upload_batch',
+        status: 'failed',
+        target_type: 'attendance_upload_batches',
+        target_id: out.batchId || filename,
+        summary: `Upload absensi "${filename}" (${sourceType}, ${rawPunches.length} baris) gagal`,
+        error_message: out.errorMessage || 'Gagal menyimpan batch absensi.',
+        details: { filename, sourceType, parsedValidCount: rawPunches.length, mode: out.mode }
+      });
       invalidateOpsDomain(['attendance_upload', 'attendance']);
       invalidateStaffRpcCaches();
       if (!ctx.isDemoMode && out.mode === 'server') {
@@ -663,6 +678,15 @@ export async function renderAttendanceUploadView(host, ctx) {
     }
 
     if (out.mode === 'server') {
+      void recordWorkspaceActivity(ctx, {
+        module: 'attendance',
+        action: 'upload_batch',
+        status: 'success',
+        target_type: 'attendance_upload_batches',
+        target_id: out.batch?.id || filename,
+        summary: `Upload absensi "${filename}": ${out.acceptedCount} baru, ${out.updatedCount} update, ${out.duplicateCount} duplikat, ${out.exceptionCount} anomali`,
+        details: { filename, sourceType, accepted: out.acceptedCount, updated: out.updatedCount, duplicates: out.duplicateCount, exceptions: out.exceptionCount, mode: 'server' }
+      });
       invalidateOpsDomain(['attendance_upload', 'attendance']);
       invalidateStaffRpcCaches();
       await loadOpsState(ctx, true, { domain: 'attendance_upload' });
@@ -691,6 +715,16 @@ export async function renderAttendanceUploadView(host, ctx) {
       invalidateStaffRpcCaches();
       syncOpsStateCache(state, ctx);
     }
+
+    void recordWorkspaceActivity(ctx, {
+      module: 'attendance',
+      action: 'upload_batch',
+      status: 'success',
+      target_type: 'attendance_upload_batches',
+      target_id: result.batch?.id || filename,
+      summary: `Upload absensi "${filename}": ${result.accepted.length} baru, ${result.continuedCount} update, ${result.duplicateCount} duplikat`,
+      details: { filename, sourceType, accepted: result.accepted.length, updated: result.continuedCount, duplicates: result.duplicateCount, exceptions: result.exceptions.length, mode: out.mode }
+    });
 
     await renderAttendanceUploadView(host, ctx);
     const rejCount = result.rejectedRows?.length || 0;
@@ -818,6 +852,7 @@ export async function renderAttendanceUploadView(host, ctx) {
     if (ctx.isDemoMode) {
       applyResolved();
       saveDemoOpsState(state);
+      void recordWorkspaceActivity(ctx, { module: 'attendance', action: 'resolve_exception', status: 'success', target_id: targetNik, summary: `Memetakan pengecualian absensi ke ${targetNik}` });
       await renderAttendanceUploadView(host, ctx);
       showInlineBanner(host, `Pengecualian berhasil dipetakan ke ${targetNik}.`, 'ok');
       return;
@@ -836,6 +871,7 @@ export async function renderAttendanceUploadView(host, ctx) {
         });
         if (!rpcRes?.error && rpcRes?.data?.ok) {
           const totalMapped = Number(rpcRes.data.resolved_count || 0) + Number(rpcRes.data.merged_count || 0);
+          void recordWorkspaceActivity(ctx, { module: 'attendance', action: 'resolve_exception', status: 'success', target_id: targetNik, summary: `Memetakan ${totalMapped || 1} baris pengecualian ke ${targetNik}` });
           invalidateOpsDomain(['attendance_upload', 'attendance']);
           invalidateStaffRpcCaches();
           await loadOpsState(ctx, true, { domain: 'attendance_upload' });
@@ -848,7 +884,9 @@ export async function renderAttendanceUploadView(host, ctx) {
           return;
         }
         if (rpcRes?.error && !isMissingOpsRpcError(rpcRes.error)) {
-          showInlineBanner(host, `Gagal memetakan pengecualian: ${formatAppError(rpcRes.error)}`, 'error');
+          const msg = formatAppError(rpcRes.error);
+          void recordWorkspaceActivity(ctx, { module: 'attendance', action: 'resolve_exception', status: 'failed', target_id: targetNik, summary: `Gagal memetakan pengecualian ke ${targetNik}`, error_message: msg });
+          showInlineBanner(host, `Gagal memetakan pengecualian: ${msg}`, 'error');
           return;
         }
       }
@@ -861,10 +899,13 @@ export async function renderAttendanceUploadView(host, ctx) {
         exception_reason: null
       }).eq('id', id);
       if (error) {
-        showInlineBanner(host, `Gagal memetakan pengecualian: ${formatAppError(error)}`, 'error');
+        const msg = formatAppError(error);
+        void recordWorkspaceActivity(ctx, { module: 'attendance', action: 'resolve_exception', status: 'failed', target_id: targetNik, summary: `Gagal memetakan pengecualian ke ${targetNik}`, error_message: msg });
+        showInlineBanner(host, `Gagal memetakan pengecualian: ${msg}`, 'error');
         return;
       }
       applyResolved();
+      void recordWorkspaceActivity(ctx, { module: 'attendance', action: 'resolve_exception', status: 'success', target_id: targetNik, summary: `Memetakan pengecualian absensi ke ${targetNik}` });
       invalidateOpsDomain(['attendance']);
       invalidateStaffRpcCaches();
       syncOpsStateCache(state, ctx);
@@ -951,7 +992,7 @@ export async function renderAttendanceCalendarView(host, ctx) {
     renderAttendanceCalendarView(host, ctx);
   });
 
-  const saveCalendarEntries = async entries => {
+  const saveCalendarEntries = async (entries, actionName = 'calendar_save', actionSummary = '') => {
     if (ctx.isDemoMode) {
       const map = new Map(state.calendarDays.map(c => [c.cal_date, c]));
       entries.forEach(en => map.set(en.cal_date, en));
@@ -960,17 +1001,20 @@ export async function renderAttendanceCalendarView(host, ctx) {
     } else {
       const { error } = await ctx.supabase.from('attendance_calendar_days').upsert(entries, { onConflict: 'cal_date' });
       if (error) {
-        showInlineBanner(host, `Gagal menyimpan kalender: ${formatAppError(error)}`, 'error');
+        const msg = formatAppError(error);
+        void recordWorkspaceActivity(ctx, { module: 'attendance', action: actionName, status: 'failed', target_id: currentMonth, summary: actionSummary || `Gagal menyimpan kalender ${currentMonth}`, error_message: msg });
+        showInlineBanner(host, `Gagal menyimpan kalender: ${msg}`, 'error');
         return false;
       }
       invalidateOpsStateCache();
     }
+    void recordWorkspaceActivity(ctx, { module: 'attendance', action: actionName, status: 'success', target_id: currentMonth, summary: actionSummary || `Menyimpan ${entries.length} entri kalender (${currentMonth})` });
     return true;
   };
 
   host.querySelector('#ops-cal-preset')?.addEventListener('click', async () => {
     const preset = getIndonesianNationalHolidaysPreset(yr);
-    const ok = await saveCalendarEntries(preset);
+    const ok = await saveCalendarEntries(preset, 'calendar_preset_import', `Import ${preset.length} Hari Besar Nasional ${yr}`);
     if (!ok) return;
     await renderAttendanceCalendarView(host, ctx);
     showInlineBanner(host, `Berhasil mengimpor ${preset.length} Hari Besar Nasional tahun ${yr}.`, 'ok');
@@ -991,12 +1035,14 @@ export async function renderAttendanceCalendarView(host, ctx) {
         showInlineBanner(host, 'Tidak ditemukan tanggal hari besar yang valid di file tersebut.', 'error');
         return;
       }
-      const ok = await saveCalendarEntries(parsed);
+      const ok = await saveCalendarEntries(parsed, 'calendar_file_import', `Import ${parsed.length} hari besar dari "${file.name}"`);
       if (!ok) return;
       await renderAttendanceCalendarView(host, ctx);
       showInlineBanner(host, `${parsed.length} Hari Besar berhasil diimpor dari "${file.name}".`, 'ok');
     } catch (err) {
-      showInlineBanner(host, err?.message || 'Gagal membaca file hari besar.', 'error');
+      const msg = err?.message || 'Gagal membaca file hari besar.';
+      void recordWorkspaceActivity(ctx, { module: 'attendance', action: 'calendar_file_import', status: 'failed', target_id: file.name, summary: `Gagal import hari besar dari "${file.name}"`, error_message: msg });
+      showInlineBanner(host, msg, 'error');
     }
   });
 
@@ -1007,7 +1053,7 @@ export async function renderAttendanceCalendarView(host, ctx) {
       const notes = host.querySelector(`.ops-cal-notes[data-date="${date}"]`)?.value?.trim() || '';
       return { cal_date: date, day_type: sel.value, label, notes };
     });
-    const ok = await saveCalendarEntries(entries);
+    const ok = await saveCalendarEntries(entries, 'calendar_save', `Menyimpan kalender bulan ${currentMonth} (${entries.length} hari)`);
     if (!ok) return;
     await renderAttendanceCalendarView(host, ctx);
     showInlineBanner(host, `Kalender ${currentMonth} & alasan perubahan manual berhasil disimpan.`, 'ok');
@@ -1086,13 +1132,16 @@ export async function renderStaffHolidayView(host, ctx) {
     } else {
       const { error } = await ctx.supabase.from('staff_conditional_holidays').upsert(row, { onConflict: 'work_date,employee_no' });
       if (error) {
-        showInlineBanner(host, `Gagal menambah jadwal libur kondisional: ${formatAppError(error)}`, 'error');
+        const msg = formatAppError(error);
+        void recordWorkspaceActivity(ctx, { module: 'attendance', action: 'conditional_holiday_add', status: 'failed', target_id: `${nik}|${workDate}`, summary: `Gagal menambah jadwal libur kondisional ${row.employee_name}`, error_message: msg });
+        showInlineBanner(host, `Gagal menambah jadwal libur kondisional: ${msg}`, 'error');
         return;
       }
       state.conditionalHolidays = [row, ...state.conditionalHolidays.filter(h => !(h.work_date === workDate && h.employee_no === nik))];
       invalidateStaffRpcCaches();
       syncOpsStateCache(state, ctx);
     }
+    void recordWorkspaceActivity(ctx, { module: 'attendance', action: 'conditional_holiday_add', status: 'success', target_id: `${nik}|${workDate}`, summary: `Menambah libur kondisional ${row.employee_name} (${workDate})` });
     renderStaffHolidayView(host, ctx);
   });
 
@@ -1106,13 +1155,16 @@ export async function renderStaffHolidayView(host, ctx) {
     } else {
       const { error } = await ctx.supabase.from('staff_conditional_holidays').delete().eq('id', id);
       if (error) {
-        showInlineBanner(host, `Gagal menghapus jadwal libur kondisional: ${formatAppError(error)}`, 'error');
+        const msg = formatAppError(error);
+        void recordWorkspaceActivity(ctx, { module: 'attendance', action: 'conditional_holiday_delete', status: 'failed', target_id: id, summary: 'Gagal menghapus jadwal libur kondisional', error_message: msg });
+        showInlineBanner(host, `Gagal menghapus jadwal libur kondisional: ${msg}`, 'error');
         return;
       }
       state.conditionalHolidays = state.conditionalHolidays.filter(h => h.id !== id);
       invalidateStaffRpcCaches();
       syncOpsStateCache(state, ctx);
     }
+    void recordWorkspaceActivity(ctx, { module: 'attendance', action: 'conditional_holiday_delete', status: 'success', target_id: id, summary: `Menghapus libur kondisional (${id})` });
     renderStaffHolidayView(host, ctx);
   });
 }
@@ -1239,7 +1291,39 @@ async function callHrmsLeavePullEndpoint(ctx, cfg) {
   });
 }
 
-function openHrmsLeaveCredsModal({ initialConfig = {}, errorMessage = '', onSubmit = null } = {}) {
+async function callHrmsLeavePostEndpoint(ctx, cfg, entries = []) {
+  const norm = normalizeHrmsConnectorConfig(cfg || {});
+  const webAppUrl = String(norm.webAppUrl || '').trim();
+  const email = String(norm.email || '').trim();
+  const password = String(norm.password || '');
+  if (!webAppUrl || !email || !password) {
+    throw new Error('Konfigurasi HRMS (URL, Email, Password) belum lengkap. Lengkapi kredensial HRMS di Settings terlebih dahulu.');
+  }
+
+  return callHrmsCloudRelayEndpoint({
+    proxyPath: 'api/hrms/post-leave',
+    action: 'post_leave',
+    webAppUrl,
+    payload: {
+      action: 'hrms_sync_post_leave',
+      email,
+      password,
+      submittedBy: ctx?.profile?.employeeNik || ctx?.profile?.username || 'ADMIN',
+      entries
+    },
+    supabaseClient: ctx?.supabase || null,
+    supabaseUrl: SUPABASE_URL,
+    supabaseAnonKey: SUPABASE_PUBLISHABLE_KEY,
+    isSupabaseConfigured,
+    baseHref: new URL('../../../', import.meta.url).href
+  });
+}
+
+function openHrmsLeaveCredsModal({ mode = 'pull', initialConfig = {}, errorMessage = '', onSubmit = null } = {}) {
+  const isPost = mode === 'post';
+  const titleText = isPost ? 'Post Annual Leave ke HRMS (Cloud Relay)' : 'Tarik Annual Leave dari HRMS (Cloud Relay)';
+  const btnText = isPost ? 'Post Cuti HRMS' : 'Tarik Cuti HRMS';
+  const busyText = isPost ? 'Mengirim Cuti ke HRMS…' : 'Menarik Cuti HRMS…';
   const norm = normalizeHrmsConnectorConfig(initialConfig);
   const existing = document.getElementById('ops-leave-hrms-modal');
   if (existing) existing.remove();
@@ -1248,7 +1332,7 @@ function openHrmsLeaveCredsModal({ initialConfig = {}, errorMessage = '', onSubm
   modal.className = 'modal-backdrop';
   modal.innerHTML = `<section class="employee-modal-card" style="max-width:480px" role="dialog" aria-modal="true" aria-labelledby="ops-leave-hrms-title">
     <div class="employee-modal-head">
-      <div><h2 id="ops-leave-hrms-title">Tarik Annual Leave dari HRMS (Cloud Relay)</h2></div>
+      <div><h2 id="ops-leave-hrms-title">${esc(titleText)}</h2></div>
       <button type="button" class="modal-close" id="ops-leave-hrms-close" aria-label="Close">&times;</button>
     </div>
     <form id="ops-leave-hrms-form" class="ops-stack" autocomplete="off">
@@ -1277,7 +1361,7 @@ function openHrmsLeaveCredsModal({ initialConfig = {}, errorMessage = '', onSubm
       <div id="ops-leave-hrms-err" class="form-error">${esc(errorMessage || '')}</div>
       <div class="employee-modal-actions" style="justify-content:flex-end;margin-top:4px">
         <button type="button" class="btn btn-secondary" id="ops-leave-hrms-cancel">Batal</button>
-        <button type="submit" class="btn btn-primary" id="ops-leave-hrms-submit">Tarik Cuti HRMS</button>
+        <button type="submit" class="btn btn-primary" id="ops-leave-hrms-submit">${esc(btnText)}</button>
       </div>
     </form>
   </section>`;
@@ -1303,7 +1387,7 @@ function openHrmsLeaveCredsModal({ initialConfig = {}, errorMessage = '', onSubm
     }
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = 'Menarik Cuti HRMS…';
+      submitBtn.textContent = busyText;
     }
     if (errBox) errBox.textContent = '';
     try {
@@ -1311,10 +1395,10 @@ function openHrmsLeaveCredsModal({ initialConfig = {}, errorMessage = '', onSubm
       close();
     } catch (err) {
       modalProgressBox?.classList.add('hidden');
-      if (errBox) errBox.textContent = formatAppError(err, 'Gagal menarik Annual Leave dari HRMS.');
+      if (errBox) errBox.textContent = formatAppError(err, isPost ? 'Gagal mengirim Annual Leave ke HRMS.' : 'Gagal menarik Annual Leave dari HRMS.');
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Tarik Cuti HRMS';
+        submitBtn.textContent = btnText;
       }
     }
   });
@@ -1438,6 +1522,14 @@ export async function renderStaffLeaveView(host, ctx) {
     ).join('');
   })();
 
+  const hrmsCfgForGate = normalizeHrmsConnectorConfig(
+    (typeof ctx.getHrmsConfig === 'function' ? await Promise.resolve(ctx.getHrmsConfig()).catch(() => null) : null) ||
+    state.hrmsConfig ||
+    readStoredDemoHrmsConfig() ||
+    {}
+  );
+  const canPostLeave = canUserPostToHrms(ctx.profile, hrmsCfgForGate);
+
   host.innerHTML = `
     <div class="ops-stack">
       <div class="card ops-card">
@@ -1448,6 +1540,7 @@ export async function renderStaffLeaveView(host, ctx) {
           <div class="ops-actions">
             <button type="button" class="btn btn-secondary" id="ops-leave-add-toggle">+ Input Cuti (CT)</button>
             <button type="button" class="btn btn-secondary" id="ops-leave-pull-hrms">Tarik Cuti HRMS</button>
+            ${canPostLeave ? '<button type="button" class="btn btn-secondary" id="ops-leave-post-hrms">Post Cuti HRMS</button>' : ''}
             <input id="ops-leave-file" type="file" accept=".xls,.xlsx" class="input" style="max-width:210px" aria-label="Import file Cuti.xlsx">
             <button type="button" class="btn btn-primary" id="ops-leave-import">Import XLSX</button>
           </div>
@@ -1733,11 +1826,20 @@ export async function renderStaffLeaveView(host, ctx) {
 
     try {
       await persistLeaveBalanceRows(ctx, state, [rowToSave]);
+      void recordWorkspaceActivity(ctx, {
+        module: 'leave',
+        action: 'save_leave_ct',
+        status: 'success',
+        target_id: targetRec.employee_no,
+        summary: `Input cuti (CT) ${targetRec.employee_name} (${datesToAdd.join(', ')})`
+      });
       addCard?.classList.add('hidden');
       paintLeaveTable();
       showInlineBanner(host, `Cuti (CT) ${targetRec.employee_name} (${datesToAdd.map(formatDmyDash).join(', ')}) tersimpan & otomatis masuk Attendance Management.`, 'ok');
     } catch (err) {
-      showInlineBanner(host, `Gagal menyimpan cuti: ${formatAppError(err)}`, 'error');
+      const msg = formatAppError(err);
+      void recordWorkspaceActivity(ctx, { module: 'leave', action: 'save_leave_ct', status: 'failed', target_id: targetRec.employee_no, summary: `Gagal menyimpan cuti ${targetRec.employee_name}`, error_message: msg });
+      showInlineBanner(host, `Gagal menyimpan cuti: ${msg}`, 'error');
     }
   });
 
@@ -1764,10 +1866,13 @@ export async function renderStaffLeaveView(host, ctx) {
         diambil_dates: nextCt,
         remaining_leave: nextRemaining
       }]);
+      void recordWorkspaceActivity(ctx, { module: 'leave', action: 'delete_leave_ct', status: 'success', target_id: rec.employee_no, summary: `Menghapus tanggal CT ${dateIso} (${rec.employee_name})` });
       paintLeaveTable();
       showInlineBanner(host, `Tanggal CT ${formatDmyDash(dateIso)} (${rec.employee_name}) dihapus.`, 'ok');
     } catch (err) {
-      showInlineBanner(host, `Gagal menghapus tanggal CT: ${formatAppError(err)}`, 'error');
+      const msg = formatAppError(err);
+      void recordWorkspaceActivity(ctx, { module: 'leave', action: 'delete_leave_ct', status: 'failed', target_id: rec.employee_no, summary: `Gagal menghapus tanggal CT ${dateIso}`, error_message: msg });
+      showInlineBanner(host, `Gagal menghapus tanggal CT: ${msg}`, 'error');
     }
   });
 
@@ -1811,10 +1916,13 @@ export async function renderStaffLeaveView(host, ctx) {
     });
     try {
       await persistLeaveBalanceRows(ctx, state, normalized);
+      void recordWorkspaceActivity(ctx, { module: 'leave', action: 'import_leave_xlsx', status: 'success', target_id: file.name, summary: `Import ${normalized.length} baris Annual Leave dari "${file.name}"` });
       paintLeaveTable();
       showInlineBanner(host, `Import ${normalized.length} baris Cuti selesai (${parsed.errors.length} baris error Excel dibersihkan).`, 'ok');
     } catch (err) {
-      showInlineBanner(host, `Gagal menyimpan data cuti: ${formatAppError(err)}`, 'error');
+      const msg = formatAppError(err);
+      void recordWorkspaceActivity(ctx, { module: 'leave', action: 'import_leave_xlsx', status: 'failed', target_id: file.name, summary: `Gagal import Annual Leave dari "${file.name}"`, error_message: msg });
+      showInlineBanner(host, `Gagal menyimpan data cuti: ${msg}`, 'error');
     }
   });
 
@@ -1918,12 +2026,26 @@ export async function renderStaffLeaveView(host, ctx) {
       paintLeaveTable();
       setLeaveProgress(100, `Sinkronisasi Cuti HRMS selesai (${parsed.rows.length} karyawan)!`);
       hideLeaveProgress(2200);
+      void recordWorkspaceActivity(ctx, {
+        module: 'hrms',
+        action: 'pull_leave',
+        status: 'success',
+        summary: `Tarik ${parsed.rows.length} data Annual Leave dari HRMS via Cloud Relay`,
+        details: { count: parsed.rows.length, underOneYear: parsed.underOneYearCount }
+      });
       showInlineBanner(
         host,
         `Tarik Cuti HRMS selesai: ${parsed.rows.length} karyawan disinkronkan via Cloud Relay berdasarkan NIK (${parsed.underOneYearCount} belum genap 1 tahun → hak 0).`,
         'ok'
       );
     } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'hrms',
+        action: 'pull_leave',
+        status: 'failed',
+        summary: 'Gagal menarik Annual Leave dari HRMS via Cloud Relay',
+        error_message: formatAppError(err)
+      });
       hideLeaveProgress(0);
       throw err;
     }
@@ -1943,14 +2065,16 @@ export async function renderStaffLeaveView(host, ctx) {
       if (!hasCompleteHrmsConnectorConfig(cfg)) {
         hideLeaveProgress(0);
         openHrmsLeaveCredsModal({
+          mode: 'pull',
           initialConfig: cfg,
           onSubmit: async creds => {
             const nextCfg = normalizeHrmsConnectorConfig({
+              ...cfg,
               ...creds,
               updatedAt: new Date().toISOString()
             });
             if (creds.saveToSettings && typeof ctx.onSaveHrmsConfig === 'function') {
-              await ctx.onSaveHrmsConfig(nextCfg).catch(() => {});
+              await Promise.resolve(ctx.onSaveHrmsConfig(nextCfg)).catch(() => {});
               state.hrmsConfig = nextCfg;
             }
             await executeHrmsLeavePull(nextCfg);
@@ -1963,19 +2087,21 @@ export async function renderStaffLeaveView(host, ctx) {
       hideLeaveProgress(0);
       const msg = formatAppError(err, 'Gagal menarik Annual Leave dari HRMS.');
       if (/email|password|login|kredensial|konfigurasi hrms/i.test(msg)) {
-        const rawCfg = (typeof ctx.getHrmsConfig === 'function' ? await ctx.getHrmsConfig().catch(() => null) : null)
+        const rawCfg = (typeof ctx.getHrmsConfig === 'function' ? await Promise.resolve(ctx.getHrmsConfig()).catch(() => null) : null)
           || state.hrmsConfig
           || readStoredDemoHrmsConfig();
         openHrmsLeaveCredsModal({
+          mode: 'pull',
           initialConfig: rawCfg || {},
           errorMessage: msg,
           onSubmit: async creds => {
             const nextCfg = normalizeHrmsConnectorConfig({
+              ...(rawCfg || {}),
               ...creds,
               updatedAt: new Date().toISOString()
             });
             if (creds.saveToSettings && typeof ctx.onSaveHrmsConfig === 'function') {
-              await ctx.onSaveHrmsConfig(nextCfg).catch(() => {});
+              await Promise.resolve(ctx.onSaveHrmsConfig(nextCfg)).catch(() => {});
               state.hrmsConfig = nextCfg;
             }
             await executeHrmsLeavePull(nextCfg);
@@ -1984,6 +2110,109 @@ export async function renderStaffLeaveView(host, ctx) {
       } else {
         showInlineBanner(host, msg, 'error');
       }
+    } finally {
+      stopLeaveProgressTicker();
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  });
+
+  const executeHrmsLeavePost = async cfgToUse => {
+    const matureRecords = buildRecords();
+    const { entries = [] } = buildHrmsLeavePostPayload(matureRecords);
+    if (!entries.length) {
+      showInlineBanner(host, 'Belum ada data Annual Leave matang untuk dikirim ke HRMS.', 'warn');
+      return;
+    }
+    setLeaveProgress(12, `Menghubungi Cloud Relay & login HRMS (${entries.length} karyawan)…`);
+    startLeaveProgressTicker(82, 3, 450, pct => (
+      pct >= 30 ? `Mengirim ${entries.length} data Annual Leave ke HRMS…` : 'Menghubungi Cloud Relay & login HRMS…'
+    ));
+    try {
+      const res = await callHrmsLeavePostEndpoint(ctx, cfgToUse, entries);
+      stopLeaveProgressTicker();
+      setLeaveProgress(100, `Post Annual Leave ke HRMS selesai!`);
+      hideLeaveProgress(2200);
+      const updatedCount = Number(res?.updatedCount || 0);
+      const insertedCount = Number(res?.insertedCount || 0);
+      const skippedCount = Number(res?.skippedCount || 0);
+      const summary = `Post Cuti HRMS selesai: ${updatedCount} diperbarui, ${insertedCount} ditambahkan${skippedCount ? `, ${skippedCount} dilewati` : ''}.`;
+      void recordWorkspaceActivity(ctx, {
+        module: 'hrms',
+        action: 'post_leave',
+        status: 'success',
+        target_type: 'employee_leave_balances',
+        summary,
+        details: { sentCount: entries.length, updatedCount, insertedCount, skippedCount }
+      });
+      showInlineBanner(host, summary, 'ok');
+    } catch (err) {
+      void recordWorkspaceActivity(ctx, {
+        module: 'hrms',
+        action: 'post_leave',
+        status: 'failed',
+        target_type: 'employee_leave_balances',
+        summary: `Gagal post ${entries.length} data Annual Leave ke HRMS`,
+        error_message: formatAppError(err)
+      });
+      hideLeaveProgress(0);
+      throw err;
+    }
+  };
+
+  host.querySelector('#ops-leave-post-hrms')?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    if (!btn || btn.disabled) return;
+    const rawCfg = (typeof ctx.getHrmsConfig === 'function' ? await Promise.resolve(ctx.getHrmsConfig()).catch(() => null) : null)
+      || state.hrmsConfig
+      || readStoredDemoHrmsConfig();
+    const cfg = normalizeHrmsConnectorConfig(rawCfg || {});
+    if (!canUserPostToHrms(ctx.profile, cfg)) {
+      showInlineBanner(host, 'Mode Post ke HRMS hanya aktif untuk Root Admin atau admin yang diizinkan di System Settings.', 'error');
+      return;
+    }
+    const { entries: entriesPreview = [] } = buildHrmsLeavePostPayload(buildRecords());
+    if (!entriesPreview.length) {
+      showInlineBanner(host, 'Belum ada data Annual Leave matang untuk dikirim ke HRMS.', 'warn');
+      return;
+    }
+    const { openConfirmDialog } = await import('../admin-modals.js?v=20261124-hrga-workspace-22');
+    const confirmed = await openConfirmDialog({
+      title: 'Post Annual Leave ke HRMS (Cloud Relay)',
+      message: `Kirim ${entriesPreview.length} data Annual Leave yang sudah matang ke spreadsheet HRMS?`,
+      confirmLabel: 'Post ke HRMS'
+    });
+    if (!confirmed) return;
+
+    btn.disabled = true;
+    const origText = btn.textContent;
+    btn.textContent = 'Mengirim ke HRMS…';
+    try {
+      if (!hasCompleteHrmsConnectorConfig(cfg)) {
+        hideLeaveProgress(0);
+        openHrmsLeaveCredsModal({
+          mode: 'post',
+          initialConfig: cfg,
+          onSubmit: async creds => {
+            const nextCfg = normalizeHrmsConnectorConfig({
+              ...cfg,
+              ...creds,
+              updatedAt: new Date().toISOString()
+            });
+            if (creds.saveToSettings && typeof ctx.onSaveHrmsConfig === 'function') {
+              await Promise.resolve(ctx.onSaveHrmsConfig(nextCfg)).catch(() => {});
+              state.hrmsConfig = nextCfg;
+            }
+            await executeHrmsLeavePost(nextCfg);
+          }
+        });
+        return;
+      }
+      await executeHrmsLeavePost(cfg);
+    } catch (err) {
+      hideLeaveProgress(0);
+      const msg = formatAppError(err, 'Gagal mengirim Annual Leave ke HRMS.');
+      showInlineBanner(host, msg, 'error');
     } finally {
       stopLeaveProgressTicker();
       btn.disabled = false;

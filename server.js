@@ -533,6 +533,267 @@ export async function pullEmployeesViaGasRpc(webAppUrl, email, password, { rpcFn
   }
 }
 
+export async function postAttendanceViaGasRpc(
+  webAppUrl,
+  email,
+  password,
+  { bulan = '', tahun = '', rows = [], entries = [] } = {},
+  { rpcFn = invokeHrmsGasRpc } = {}
+) {
+  const loginRes = await rpcFn(webAppUrl, 'login', [email, password, { source: 'HRGA_WORKSPACE_SYNC' }]);
+  if (!loginRes.ok) {
+    return {
+      ok: false,
+      status: loginRes.status || 401,
+      code: loginRes.code || 'HRMS_AUTH_FAILED',
+      error: loginRes.error || 'Login ke HRMS gagal.'
+    };
+  }
+  const loginData = loginRes.result;
+  if (!loginData || !loginData.success || !loginData.token) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'HRMS_AUTH_FAILED',
+      error: loginData?.message || 'Email atau password HRMS salah.'
+    };
+  }
+  const token = loginData.token;
+  const normNik = v => String(v ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  try {
+    if (Array.isArray(rows) && rows.length > 1) {
+      const bulkRes = await rpcFn(webAppUrl, 'uploadAbsensiData', [token, { bulan, tahun, rows }]);
+      const bulkObj = bulkRes?.result;
+      if (bulkRes.ok && (!bulkObj || bulkObj.success !== false)) {
+        const rowCount = Math.max(0, rows.length - 1);
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            ok: true,
+            mode: 'gas_rpc_bulk_attendance',
+            batchId: `ATT-${Date.now()}`,
+            bulan,
+            tahun,
+            appliedCount: Number(bulkObj?.count || bulkObj?.inserted || bulkObj?.updated || rowCount),
+            message: bulkObj?.message || `Rekap absensi ${bulan} ${tahun} (${rowCount} karyawan) berhasil di-post ke HRMS.`
+          }
+        };
+      }
+      if (!entries.length) {
+        return {
+          ok: false,
+          status: bulkRes.status || 400,
+          code: 'HRMS_ATTENDANCE_POST_FAILED',
+          error: bulkObj?.message || bulkRes.error || 'Gagal mengunggah rekap absensi ke HRMS.'
+        };
+      }
+    }
+
+    const existingRes = await rpcFn(webAppUrl, 'getAbsensi', [token, { bulan, tahun }, null]).catch(() => null);
+    const existingRows = Array.isArray(existingRes?.result)
+      ? existingRes.result
+      : (Array.isArray(existingRes?.result?.data) ? existingRes.result.data : []);
+    const rowNumByKey = new Map();
+    for (const r of existingRows) {
+      const rNik = normNik(r?.NIK ?? r?.nik ?? '');
+      const rBulan = String(r?.BULAN ?? r?.bulan ?? '').trim().toUpperCase();
+      const rTahun = String(r?.TAHUN ?? r?.tahun ?? '').trim();
+      const rn = Number(r?._rowNumber);
+      if (rNik && Number.isFinite(rn) && rn > 0) {
+        rowNumByKey.set(`${rNik}|${rBulan || bulan}|${rTahun || tahun}`, rn);
+      }
+    }
+
+    let appliedCount = 0;
+    const errors = [];
+    const chunkSize = 5;
+    for (let i = 0; i < entries.length; i += chunkSize) {
+      const slice = entries.slice(i, i + chunkSize);
+      const batchRes = await Promise.all(slice.map(async ent => {
+        const nik = String(ent.nik || '').trim();
+        const key = `${normNik(nik)}|${String(bulan || '').toUpperCase()}|${tahun}`;
+        const payload = {
+          rowNumber: Number(ent.rowNumber || rowNumByKey.get(key) || 0),
+          bulan,
+          tahun,
+          nik,
+          nama: String(ent.nama || '').trim(),
+          departement: String(ent.departement || '').trim(),
+          s: Number(ent.s || 0),
+          i: Number(ent.i || 0),
+          a: Number(ent.a || 0),
+          t: Number(ent.t || 0),
+          pa: Number(ent.pa || 0),
+          ct: Number(ent.ct || 0),
+          pc: Number(ent.pc || 0),
+          l: Number(ent.l || 0),
+          ds: Number(ent.ds || 0),
+          keterangan: String(ent.keterangan || '')
+        };
+        const r = await rpcFn(webAppUrl, 'saveAbsensi', [token, payload]);
+        if (!r.ok || r.result?.success === false) {
+          return { ok: false, nik, error: r.result?.message || r.error || 'Gagal menyimpan baris absensi.' };
+        }
+        return { ok: true, nik };
+      }));
+      for (const item of batchRes) {
+        if (item.ok) appliedCount += 1;
+        else errors.push({ nik: item.nik, error: item.error });
+      }
+    }
+
+    if (appliedCount === 0 && errors.length > 0) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'HRMS_ATTENDANCE_POST_FAILED',
+        error: errors[0].error,
+        data: { ok: false, errors }
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        ok: true,
+        mode: 'gas_rpc_attendance',
+        batchId: `ATT-${Date.now()}`,
+        bulan,
+        tahun,
+        appliedCount,
+        errors
+      }
+    };
+  } finally {
+    await rpcFn(webAppUrl, 'logout', [token]).catch(() => {});
+  }
+}
+
+export async function postLeavesViaGasRpc(
+  webAppUrl,
+  email,
+  password,
+  entries = [],
+  { rpcFn = invokeHrmsGasRpc } = {}
+) {
+  const loginRes = await rpcFn(webAppUrl, 'login', [email, password, { source: 'HRGA_WORKSPACE_SYNC' }]);
+  if (!loginRes.ok) {
+    return {
+      ok: false,
+      status: loginRes.status || 401,
+      code: loginRes.code || 'HRMS_AUTH_FAILED',
+      error: loginRes.error || 'Login ke HRMS gagal.'
+    };
+  }
+  const loginData = loginRes.result;
+  if (!loginData || !loginData.success || !loginData.token) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'HRMS_AUTH_FAILED',
+      error: loginData?.message || 'Email atau password HRMS salah.'
+    };
+  }
+  const token = loginData.token;
+  const normNik = v => String(v ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  try {
+    const existingRes = await rpcFn(webAppUrl, 'getCutiKaryawan', [token, {}]).catch(() => null);
+    const existingPayload = existingRes?.result;
+    const existingRows = Array.isArray(existingPayload)
+      ? existingPayload
+      : (Array.isArray(existingPayload?.data)
+        ? existingPayload.data
+        : (Array.isArray(existingPayload?.leaves) ? existingPayload.leaves : []));
+    const rowNumByNik = new Map();
+    for (const r of existingRows) {
+      const k = normNik(r?.NIK ?? r?.nik ?? r?.employee_no ?? '');
+      const rn = Number(r?._rowNumber);
+      if (k && Number.isFinite(rn) && rn > 0 && !rowNumByNik.has(k)) {
+        rowNumByNik.set(k, rn);
+      }
+    }
+
+    let updatedCount = 0;
+    let addedCount = 0;
+    const errors = [];
+    const chunkSize = 5;
+
+    for (let i = 0; i < entries.length; i += chunkSize) {
+      const slice = entries.slice(i, i + chunkSize);
+      const batchRes = await Promise.all(slice.map(async entry => {
+        const nik = String(entry.nik || '').trim();
+        const k = normNik(nik);
+        const existingRowNumber = Number(entry.rowNumber) || rowNumByNik.get(k) || 0;
+        const gasPayload = {
+          rowNumber: existingRowNumber,
+          nik,
+          nama: String(entry.nama || '').trim(),
+          department: String(entry.department || 'MITRA').trim(),
+          tanggalMasuk: String(entry.tanggalMasuk || ''),
+          bulanMasuk: String(entry.bulanMasuk || ''),
+          jumlahCuti: Number(entry.jumlahCuti || 0),
+          cutiBerjalan: Number(entry.cutiBerjalan || 0),
+          cutiBisaDiambil: Number(entry.cutiBisaDiambil || 0),
+          ct1: String(entry.ct1 || ''),
+          ct2: String(entry.ct2 || ''),
+          ct3: String(entry.ct3 || ''),
+          ct4: String(entry.ct4 || ''),
+          ct5: String(entry.ct5 || ''),
+          ct6: String(entry.ct6 || ''),
+          sisaCuti: Number(entry.sisaCuti || 0),
+          terbitCutiBaru: String(entry.terbitCutiBaru || ''),
+          periodeCuti: String(entry.periodeCuti || '')
+        };
+        const r = await rpcFn(webAppUrl, 'saveCutiKaryawan', [token, gasPayload]);
+        if (!r.ok || r.result?.success === false) {
+          return { ok: false, nik, isUpdate: existingRowNumber > 0, error: r.result?.message || r.error || 'Gagal menyimpan cuti ke HRMS.' };
+        }
+        return { ok: true, nik, isUpdate: existingRowNumber > 0 };
+      }));
+
+      for (const item of batchRes) {
+        if (item.ok) {
+          if (item.isUpdate) updatedCount += 1;
+          else addedCount += 1;
+        } else {
+          errors.push({ nik: item.nik, error: item.error });
+        }
+      }
+    }
+
+    const appliedCount = updatedCount + addedCount;
+    if (appliedCount === 0 && errors.length > 0) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'HRMS_LEAVE_POST_FAILED',
+        error: errors[0].error,
+        data: { ok: false, errors }
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        ok: true,
+        mode: 'gas_rpc_leave',
+        batchId: `LEAVE-${Date.now()}`,
+        appliedCount,
+        updatedCount,
+        addedCount,
+        errors
+      }
+    };
+  } finally {
+    await rpcFn(webAppUrl, 'logout', [token]).catch(() => {});
+  }
+}
+
 export async function pullLeavesViaGasRpc(webAppUrl, email, password, { rpcFn = invokeHrmsGasRpc } = {}) {
   const loginRes = await rpcFn(webAppUrl, 'login', [email, password, { source: 'HRGA_WORKSPACE_SYNC' }]);
   if (!loginRes.ok) {
@@ -944,6 +1205,106 @@ export function createApp({ warmOnStart = true } = {}) {
         error: err?.name === 'TimeoutError'
           ? 'Koneksi ke Google Apps Script HRMS timeout. Coba lagi.'
           : (err?.message || 'Gagal mengirim perubahan ke HRMS.')
+      });
+    }
+  });
+
+  app.post('/api/hrms/post-attendance', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const webAppUrl = validateHrmsUrl(body.webAppUrl);
+    const email = String(body.email || process.env.HRMS_EMAIL || '').trim();
+    const password = String(body.password || process.env.HRMS_PASSWORD || '');
+    const bulan = String(body.bulan || '').trim().toUpperCase();
+    const tahun = String(body.tahun || '').trim();
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    const entries = Array.isArray(body.entries) ? body.entries : [];
+
+    if (!webAppUrl) {
+      return res.status(400).json({ ok: false, error: 'URL Web App Google Apps Script HRMS tidak valid.' });
+    }
+    if (!email || !password) {
+      return res.status(400).json({ ok: false, error: 'Email dan password HRMS wajib diisi.' });
+    }
+    if (!bulan || !tahun || (rows.length <= 1 && !entries.length)) {
+      return res.status(400).json({ ok: false, error: 'Data rekap absensi bulanan kosong atau periode tidak valid.' });
+    }
+
+    try {
+      const rpcRes = await postAttendanceViaGasRpc(webAppUrl, email, password, { bulan, tahun, rows, entries });
+      if (rpcRes.ok) {
+        return res.json(rpcRes.data);
+      }
+      if (rpcRes.code === 'HRMS_AUTH_FAILED' || rpcRes.status === 401) {
+        return res.status(401).json({ ok: false, code: rpcRes.code, error: rpcRes.error });
+      }
+      const fallback = await forwardToHrms(webAppUrl, {
+        action: 'hrms_sync_post_attendance',
+        email,
+        password,
+        bulan,
+        tahun,
+        rows,
+        entries
+      }).catch(() => null);
+      if (fallback?.ok) {
+        return res.json(fallback.data);
+      }
+      return res.status(rpcRes.status || 400).json({ ok: false, code: rpcRes.code, error: rpcRes.error, details: rpcRes.data || null });
+    } catch (err) {
+      return res.status(502).json({
+        ok: false,
+        code: 'HRMS_NETWORK_ERROR',
+        error: err?.name === 'TimeoutError'
+          ? 'Koneksi ke Google Apps Script HRMS timeout. Coba lagi.'
+          : (err?.message || 'Gagal mengirim rekap absensi ke HRMS.')
+      });
+    }
+  });
+
+  app.post('/api/hrms/post-leave', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const webAppUrl = validateHrmsUrl(body.webAppUrl);
+    const email = String(body.email || process.env.HRMS_EMAIL || '').trim();
+    const password = String(body.password || process.env.HRMS_PASSWORD || '');
+    const entries = Array.isArray(body.entries) ? body.entries : [];
+
+    if (!webAppUrl) {
+      return res.status(400).json({ ok: false, error: 'URL Web App Google Apps Script HRMS tidak valid.' });
+    }
+    if (!email || !password) {
+      return res.status(400).json({ ok: false, error: 'Email dan password HRMS wajib diisi.' });
+    }
+    if (!entries.length) {
+      return res.status(400).json({ ok: false, error: 'Data Annual Leave kosong.' });
+    }
+
+    try {
+      const rpcRes = await postLeavesViaGasRpc(webAppUrl, email, password, entries);
+      if (rpcRes.ok) {
+        return res.json(rpcRes.data);
+      }
+      if (rpcRes.code === 'HRMS_AUTH_FAILED' || rpcRes.status === 401) {
+        return res.status(401).json({ ok: false, code: rpcRes.code, error: rpcRes.error });
+      }
+      const fallback = await forwardToHrms(webAppUrl, {
+        action: 'hrms_sync_post_leave',
+        email,
+        password,
+        entries
+      }).catch(() => null);
+      if (fallback?.ok) {
+        return res.json(fallback.data);
+      }
+      return res.status(rpcRes.status || 400).json({ ok: false, code: rpcRes.code, error: rpcRes.error, details: rpcRes.data || null });
+    } catch (err) {
+      return res.status(502).json({
+        ok: false,
+        code: 'HRMS_NETWORK_ERROR',
+        error: err?.name === 'TimeoutError'
+          ? 'Koneksi ke Google Apps Script HRMS timeout. Coba lagi.'
+          : (err?.message || 'Gagal mengirim Annual Leave ke HRMS.')
       });
     }
   });

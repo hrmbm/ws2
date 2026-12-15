@@ -37,9 +37,23 @@ import {
   formatTime24Typing
 } from '../common.js?v=20261124-hrga-workspace-22';
 import {
+  SUPABASE_URL,
+  SUPABASE_PUBLISHABLE_KEY
+} from '../config.js?v=20261124-hrga-workspace-22';
+import { isConfigured as isSupabaseConfigured } from '../supabase.js?v=20261124-hrga-workspace-22';
+import { recordWorkspaceActivity } from '../activity-log.js?v=20261124-hrga-workspace-22';
+import {
+  canUserPostToHrms,
+  buildHrmsAttendanceRecapPostPayload,
+  normalizeHrmsConnectorConfig,
+  hasCompleteHrmsConnectorConfig,
+  callHrmsCloudRelayEndpoint
+} from '../hrms-sync-logic.js?v=20261124-hrga-workspace-22';
+import {
   loadOpsState,
   isOpsDomainLoaded,
   getCachedOpsSettings,
+  readStoredDemoHrmsConfig,
   callStaffComputedRpc,
   callStaffMealRpc,
   hydrateStaffMealRpcPayload,
@@ -898,7 +912,17 @@ export async function renderStaffManagementView(host, ctx) {
       if (error) {
         unsaveBtn.disabled = false;
         unsaveBtn.textContent = origLabel;
-        showInlineBanner(host, `Gagal membatalkan simpan absensi: ${formatAppError(error)}`, 'error');
+        const msg = formatAppError(error);
+        void recordWorkspaceActivity(ctx, {
+          module: 'staff',
+          action: 'unsave_attendance_review',
+          status: 'failed',
+          target_type: 'staff_attendance_reviews',
+          target_id: `${nik}|${workDate}`,
+          summary: `Gagal membuka kunci absensi ${nik} (${workDate})`,
+          error_message: msg
+        });
+        showInlineBanner(host, `Gagal membatalkan simpan absensi: ${msg}`, 'error');
         return;
       }
       await ctx.supabase.from('staff_meal_overrides').delete().eq('employee_no', nik).eq('work_date', workDate);
@@ -931,6 +955,14 @@ export async function renderStaffManagementView(host, ctx) {
       }
       syncRowCellsForDate(tr, nik, workDate);
     }
+    void recordWorkspaceActivity(ctx, {
+      module: 'staff',
+      action: 'unsave_attendance_review',
+      status: 'success',
+      target_type: 'staff_attendance_reviews',
+      target_id: `${nik}|${workDate}`,
+      summary: `Membuka kembali kunci absensi ${dispName} (${formatDmyDash(workDate)})`
+    });
     showInlineBanner(host, `${dispName} (${formatDmyDash(workDate)}) dikembalikan ke Perlu Penyesuaian HR.`, 'ok');
   });
 
@@ -1046,7 +1078,16 @@ export async function renderStaffManagementView(host, ctx) {
           bulkBtn.classList.remove('is-loading');
           lastBulkCount = -1;
           syncBulkSaveButton();
-          showInlineBanner(host, `Gagal menyimpan penyesuaian massal: ${formatAppError(error)}`, 'error');
+          const msg = formatAppError(error);
+          void recordWorkspaceActivity(ctx, {
+            module: 'staff',
+            action: 'save_attendance_reviews',
+            status: 'failed',
+            target_type: 'staff_attendance_reviews',
+            summary: `Gagal menyimpan ${reviewsToSave.length} penyesuaian absensi staff`,
+            error_message: msg
+          });
+          showInlineBanner(host, `Gagal menyimpan penyesuaian massal: ${msg}`, 'error');
           return;
         }
       }
@@ -1057,7 +1098,16 @@ export async function renderStaffManagementView(host, ctx) {
           bulkBtn.classList.remove('is-loading');
           lastBulkCount = -1;
           syncBulkSaveButton();
-          showInlineBanner(host, `Absensi tersimpan, namun sebagian uang makan gagal disimpan: ${formatAppError(error)}`, 'error');
+          const msg = formatAppError(error);
+          void recordWorkspaceActivity(ctx, {
+            module: 'staff',
+            action: 'save_attendance_reviews',
+            status: 'failed',
+            target_type: 'staff_meal_overrides',
+            summary: `Absensi tersimpan (${reviewsToSave.length}), namun gagal menyimpan penyesuaian uang makan`,
+            error_message: msg
+          });
+          showInlineBanner(host, `Absensi tersimpan, namun sebagian uang makan gagal disimpan: ${msg}`, 'error');
           return;
         }
       }
@@ -1159,6 +1209,14 @@ export async function renderStaffManagementView(host, ctx) {
       updateKpiCards();
       syncBulkSaveButton();
     }
+    void recordWorkspaceActivity(ctx, {
+      module: 'staff',
+      action: 'save_attendance_reviews',
+      status: 'success',
+      target_type: 'staff_attendance_reviews',
+      summary: `Menyimpan ${reviewsToSave.length} penyesuaian absensi staff`,
+      details: { savedCount: reviewsToSave.length, mealOverridesCount: mealRowsToSave.length, pcLeaveChangesCount: pcLeaveChanges.length }
+    });
     showInlineBanner(host, `Berhasil menyimpan ${reviewsToSave.length} penyesuaian absensi staff.`, 'ok');
   });
 }
@@ -1779,10 +1837,12 @@ export async function renderStaffReportsView(host, ctx) {
       mealMeta.textContent = mealWin.label;
     }
 
+    const hrmsCfgGate = normalizeHrmsConnectorConfig(state.hrmsConfig || readStoredDemoHrmsConfig() || {});
+    const canPostAtt = canUserPostToHrms(ctx.profile, hrmsCfgGate);
     const printSlot = host.querySelector('#ops-srep-print-slot');
     if (printSlot) {
       printSlot.innerHTML = activeCard === 'absensi'
-        ? '<button type="button" class="btn btn-secondary" id="ops-srep-print">Cetak / PDF</button>'
+        ? `${canPostAtt ? '<button type="button" class="btn btn-secondary" id="ops-srep-post-hrms">Post ke HRMS</button>' : ''}<button type="button" class="btn btn-secondary" id="ops-srep-print">Cetak / PDF</button>`
         : `<button type="button" class="btn btn-secondary" id="ops-srep-print-dept">Print Per Departemen</button>
            <button type="button" class="btn btn-secondary" id="ops-srep-print-global">Print Global</button>`;
     }
@@ -2002,6 +2062,89 @@ export async function renderStaffReportsView(host, ctx) {
   host.querySelector('#ops-srep-print-slot')?.addEventListener('click', async event => {
     if (!currentReportCtx) return;
     const { periodKey, computed, mealRep, visibleMealDepts, buildAbsensiTableHtml, buildMealPrintSheetHtml } = currentReportCtx;
+    const postHrmsBtn = event.target.closest('#ops-srep-post-hrms');
+    if (postHrmsBtn) {
+      if (postHrmsBtn.disabled) return;
+      const rawCfg = (typeof ctx.getHrmsConfig === 'function' ? await Promise.resolve(ctx.getHrmsConfig()).catch(() => null) : null)
+        || state.hrmsConfig
+        || readStoredDemoHrmsConfig()
+        || {};
+      const cfg = normalizeHrmsConnectorConfig(rawCfg);
+      if (!canUserPostToHrms(ctx.profile, cfg)) {
+        showInlineBanner(host, 'Mode Post ke HRMS hanya aktif untuk Root Admin atau admin yang diizinkan di System Settings.', 'error');
+        return;
+      }
+      if (!hasCompleteHrmsConnectorConfig(cfg)) {
+        showInlineBanner(host, 'Lengkapi URL, Email, dan Password HRMS pada System & Settings -> Integrasi HRMS terlebih dahulu.', 'warn');
+        return;
+      }
+      const recap = buildHrmsAttendanceRecapPostPayload(computed, periodKey);
+      if (!recap.count) {
+        showInlineBanner(host, 'Belum ada data rekap absensi staff pada periode ini untuk dikirim ke HRMS.', 'warn');
+        return;
+      }
+      const { openConfirmDialog } = await import('../admin-modals.js?v=20261124-hrga-workspace-22');
+      const confirmed = await openConfirmDialog({
+        title: 'Post Rekap Absensi ke HRMS (Cloud Relay)',
+        message: `Kirim rekap absensi ${recap.bulan} ${recap.tahun} (${recap.count} karyawan staff) ke HRMS melalui Cloud Relay?`,
+        confirmLabel: 'Post ke HRMS'
+      });
+      if (!confirmed) return;
+
+      postHrmsBtn.disabled = true;
+      const origLabel = postHrmsBtn.textContent;
+      postHrmsBtn.textContent = 'Mengirim ke HRMS…';
+      try {
+        const res = await callHrmsCloudRelayEndpoint({
+          proxyPath: 'api/hrms/post-attendance',
+          action: 'post_attendance',
+          webAppUrl: cfg.webAppUrl,
+          payload: {
+            action: 'hrms_sync_post_attendance',
+            email: cfg.email,
+            password: cfg.password,
+            submittedBy: ctx.profile?.employeeNik || ctx.profile?.username || 'ADMIN',
+            bulan: recap.bulan,
+            tahun: recap.tahun,
+            periodKey: recap.periodKey,
+            rows: recap.rows,
+            entries: recap.entries
+          },
+          supabaseClient: ctx?.supabase || null,
+          supabaseUrl: SUPABASE_URL,
+          supabaseAnonKey: SUPABASE_PUBLISHABLE_KEY,
+          isSupabaseConfigured,
+          baseHref: new URL('../../../', import.meta.url).href
+        });
+        const summary = `Post Rekap Absensi ${recap.bulan} ${recap.tahun} (${res?.appliedCount ?? recap.count} karyawan) ke HRMS berhasil.`;
+        void recordWorkspaceActivity(ctx, {
+          module: 'hrms',
+          action: 'post_attendance',
+          status: 'success',
+          target_type: 'staff_attendance_report',
+          target_id: recap.periodKey,
+          summary,
+          details: { bulan: recap.bulan, tahun: recap.tahun, sentCount: recap.count, mode: res?.mode || 'cloud_relay' }
+        });
+        showInlineBanner(host, summary, 'ok');
+      } catch (err) {
+        const msg = formatAppError(err, 'Gagal mengirim Rekap Absensi ke HRMS.');
+        void recordWorkspaceActivity(ctx, {
+          module: 'hrms',
+          action: 'post_attendance',
+          status: 'failed',
+          target_type: 'staff_attendance_report',
+          target_id: recap.periodKey,
+          summary: `Gagal post Rekap Absensi ${recap.bulan} ${recap.tahun} ke HRMS`,
+          error_message: msg
+        });
+        showInlineBanner(host, msg, 'error');
+      } finally {
+        postHrmsBtn.disabled = false;
+        postHrmsBtn.textContent = origLabel;
+      }
+      return;
+    }
     if (event.target.closest('#ops-srep-print')) {
       const { openDomPrintPreview, renderTwoSignatoriesHtml } = await loadDriverReportsModule();
       const stfSig = state.settings.driver.signatories.staffReport || state.settings.driver.signatories.summary;

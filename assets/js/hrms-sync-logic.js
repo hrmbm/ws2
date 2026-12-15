@@ -4,6 +4,8 @@ import {
   normalizeEmployeeRecordUppercase,
   normalizeEmploymentStatus,
   normalizeHomeBase,
+  normalizeLoginIdentifier,
+  isRootAdminAccount,
   parseSpreadsheetDateToIso,
   formatDmyDash,
   formatEmployeeExportRow
@@ -15,15 +17,52 @@ export const HRMS_DEFAULT_WEB_APP_URL =
 export const HRMS_CONNECTOR_SETTINGS_KEY = 'hrms_connector_config_v1';
 export const DEMO_HRMS_CONNECTOR_KEY = 'hrga_demo_hrms_connector_v1';
 
+const ABSENSI_MONTHS_UPPER = [
+  'JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI',
+  'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'
+];
+
+const CUTI_MONTHS_TITLE = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+];
+
 export function normalizeHrmsConnectorConfig(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const rawUrl = String(src.webAppUrl || '').trim();
+  const postAccessMode = String(src.postAccessMode || '').trim() === 'selected_users'
+    ? 'selected_users'
+    : 'root_admin_only';
+  const rawAllowed = Array.isArray(src.postAllowedNiks) ? src.postAllowedNiks : [];
+  const seenNiks = new Set();
+  const postAllowedNiks = [];
+  for (const val of rawAllowed) {
+    const clean = String(val || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    const norm = normalizeLoginIdentifier(clean);
+    if (!norm || seenNiks.has(norm)) continue;
+    seenNiks.add(norm);
+    postAllowedNiks.push(clean);
+  }
   return {
     webAppUrl: rawUrl || HRMS_DEFAULT_WEB_APP_URL,
     email: String(src.email || '').trim(),
     password: String(src.password || ''),
+    postAccessMode,
+    postAllowedNiks,
     updatedAt: String(src.updatedAt || '')
   };
+}
+
+export function canUserPostToHrms(profile = {}, cfg = {}) {
+  if (!profile || typeof profile !== 'object') return false;
+  if (isRootAdminAccount(profile)) return true;
+  const normCfg = normalizeHrmsConnectorConfig(cfg);
+  if (normCfg.postAccessMode !== 'selected_users') return false;
+  const allowedSet = new Set((normCfg.postAllowedNiks || []).map(v => normalizeLoginIdentifier(v)).filter(Boolean));
+  if (!allowedSet.size) return false;
+  const userToken = normalizeLoginIdentifier(profile.username || '');
+  const nikToken = normalizeLoginIdentifier(profile.employeeNik || profile.employee_nik || '');
+  return (Boolean(userToken) && allowedSet.has(userToken)) || (Boolean(nikToken) && allowedSet.has(nikToken));
 }
 
 export function hasCompleteHrmsConnectorConfig(cfg = {}) {
@@ -595,6 +634,178 @@ export function buildHrmsFullReplacePlan(hrmsRawRows = [], workspaceEmployees = 
   };
 }
 
+export function buildHrmsDirectoryPostItems(workspaceEmployees = [], hrmsRawRows = [], applicants = []) {
+  const comparison = computeHrmsSyncComparison(hrmsRawRows, workspaceEmployees, applicants);
+  const items = [];
+  let updateCount = 0;
+  let addCount = 0;
+
+  for (const item of comparison.items || []) {
+    if (item.kind === 'diff' && item.workspaceEmployee) {
+      const proposedRow = formatWorkspaceEmployeeToHrmsRow(item.workspaceEmployee, item.workspaceApplicant);
+      items.push({
+        action: 'update',
+        nik: item.employee_no,
+        nama: proposedRow.NAMA || item.full_name,
+        rowNumber: item.hrmsRowNumber || null,
+        changes: item.diffs.map(d => ({
+          field: d.key,
+          header: d.hrmsHeader,
+          label: d.label,
+          from: d.hrmsDisplay === '—' ? '' : d.hrmsDisplay,
+          to: proposedRow[d.hrmsHeader] ?? d.workspaceValue ?? ''
+        })),
+        proposedRow
+      });
+      updateCount += 1;
+    } else if (item.kind === 'workspace_only' && item.workspaceEmployee) {
+      const proposedRow = formatWorkspaceEmployeeToHrmsRow(item.workspaceEmployee, item.workspaceApplicant);
+      items.push({
+        action: 'add',
+        nik: item.employee_no,
+        nama: proposedRow.NAMA || item.full_name,
+        rowNumber: null,
+        changes: HRMS_SYNC_FIELDS
+          .filter(f => cleanScalar(proposedRow[f.hrmsHeader]) !== '')
+          .map(f => ({
+            field: f.key,
+            header: f.hrmsHeader,
+            label: f.label,
+            from: '',
+            to: proposedRow[f.hrmsHeader]
+          })),
+        proposedRow
+      });
+      addCount += 1;
+    }
+  }
+
+  return {
+    items,
+    comparison,
+    counts: {
+      updateCount,
+      addCount,
+      hrmsOnlyCount: comparison.summary.hrmsOnlyCount,
+      identicalCount: comparison.summary.identicalCount,
+      totalPostCount: items.length
+    }
+  };
+}
+
+export function buildHrmsAttendanceRecapPostPayload(computed = {}, periodKey = '') {
+  const m = String(periodKey || '').trim().match(/^(\d{4})-(\d{2})$/);
+  const now = new Date();
+  const tahun = m ? m[1] : String(now.getFullYear());
+  const monthIdx = m ? Math.max(0, Math.min(11, Number(m[2]) - 1)) : now.getMonth();
+  const bulan = ABSENSI_MONTHS_UPPER[monthIdx] || 'DESEMBER';
+
+  const headerRow = ['BULAN', 'TAHUN', 'NO', 'NIK', 'NAMA', 'DEPARTEMENT', 'S', 'I', 'A', 'T', 'PA', 'CT', 'PC', 'L', 'DS'];
+  const rows = [headerRow];
+  const entries = [];
+
+  const summaries = Array.isArray(computed?.summaries) ? computed.summaries : [];
+  summaries.forEach((r, idx) => {
+    const counts = r?.counts && typeof r.counts === 'object' ? r.counts : {};
+    const nik = String(r?.employee_no || '').trim();
+    const nama = String(r?.employee_name || r?.full_name || '').trim();
+    if (!nik && !nama) return;
+    const dept = String(r?.department || '').trim();
+    const s = Number(counts.S || 0);
+    const i = Number(counts.I || 0);
+    const a = Number(counts.A || 0);
+    const t = Number(counts.T || 0);
+    const pa = Number(counts.PA || 0);
+    const ct = Number(counts.CT || 0);
+    const pc = Number(counts.PC || 0);
+    const l = Number(counts.L || 0);
+    const ds = Number(counts.DS || 0);
+    const no = entries.length + 1;
+    rows.push([bulan, tahun, no, nik, nama, dept, s, i, a, t, pa, ct, pc, l, ds]);
+    entries.push({
+      no,
+      bulan,
+      tahun,
+      nik,
+      nama,
+      departement: dept,
+      s,
+      i,
+      a,
+      t,
+      pa,
+      ct,
+      pc,
+      l,
+      ds,
+      keterangan: Number(counts.CI || 0) > 0 ? `CI:${Number(counts.CI)}` : ''
+    });
+  });
+
+  return {
+    bulan,
+    tahun,
+    periodKey: `${tahun}-${String(monthIdx + 1).padStart(2, '0')}`,
+    rows,
+    entries,
+    count: entries.length
+  };
+}
+
+export function buildHrmsLeavePostPayload(leaveRecords = []) {
+  const entries = [];
+  for (const rec of leaveRecords || []) {
+    if (!rec || typeof rec !== 'object') continue;
+    const nik = String(rec.employee_no || '').trim();
+    const nama = String(rec.employee_name || '').trim();
+    if (!nik) continue;
+
+    const joinIso = parseSpreadsheetDateToIso(rec.join_date || '') || '';
+    const joinMonthIdx = joinIso ? Math.max(0, Math.min(11, Number(joinIso.slice(5, 7)) - 1)) : -1;
+    const bulanMasuk = joinMonthIdx >= 0 ? (CUTI_MONTHS_TITLE[joinMonthIdx] || '') : '';
+    const tanggalMasuk = joinIso ? (formatDmyDash(joinIso) || '') : '';
+
+    const renewalIso = parseSpreadsheetDateToIso(rec.renewal_date || '') || '';
+    const terbitCutiBaru = renewalIso
+      ? `${renewalIso.slice(8, 10)}/${renewalIso.slice(5, 7)}/${renewalIso.slice(2, 4)}`
+      : '';
+
+    const ctDates = [...new Set(
+      (Array.isArray(rec.diambil_dates) ? rec.diambil_dates : [])
+        .map(d => parseSpreadsheetDateToIso(typeof d === 'object' ? d?.date : d))
+        .filter(Boolean)
+    )].sort().slice(0, 6);
+
+    const jumlahCuti = Math.max(0, Number(rec.annual_quota || 0));
+    const cutiBerjalan = Math.max(0, Number(rec.cuti_bersama_used || 0));
+    const cutiBisaDiambil = Math.max(0, jumlahCuti - cutiBerjalan);
+    const sisaCuti = Math.max(0, Number(rec.remaining_leave || 0));
+
+    entries.push({
+      nik,
+      nama,
+      department: normalizeCompanyEntity(rec.pt_entity || 'MITRA') === 'REHOLZ' ? 'RADIN' : 'MITRA',
+      tanggalMasuk,
+      bulanMasuk,
+      jumlahCuti,
+      cutiBerjalan,
+      cutiBisaDiambil,
+      ct1: ctDates[0] || '',
+      ct2: ctDates[1] || '',
+      ct3: ctDates[2] || '',
+      ct4: ctDates[3] || '',
+      ct5: ctDates[4] || '',
+      ct6: ctDates[5] || '',
+      sisaCuti,
+      terbitCutiBaru,
+      periodeCuti: String(rec.period_label || ''),
+      pcDates: Array.isArray(rec.pc_dates) ? rec.pc_dates : [],
+      notes: String(rec.notes || '')
+    });
+  }
+  return { entries, count: entries.length };
+}
+
 export async function getHrmsWorkspaceAccessToken(supabaseClient, forceRefresh = false) {
   if (!supabaseClient?.auth) return '';
   if (!forceRefresh && typeof supabaseClient.auth.getSession === 'function') {
@@ -694,10 +905,15 @@ export async function callHrmsCloudRelayEndpoint({
 } = {}) {
   const isStaticPagesHost = typeof window !== 'undefined' && /\.github\.io$/i.test(String(window.location?.hostname || ''));
   const hasEdgeRelay = Boolean(isSupabaseConfigured && supabaseUrl && supabaseAnonKey);
+  const pathLower = String(proxyPath || '').toLowerCase();
   const resolvedAction = action || (
-    String(proxyPath || '').includes('post')
-      ? 'post'
-      : (String(proxyPath || '').includes('pull-leave') ? 'pull_leave' : 'pull')
+    pathLower.includes('post-attendance')
+      ? 'post_attendance'
+      : (pathLower.includes('post-leave')
+        ? 'post_leave'
+        : (pathLower.includes('post')
+          ? 'post'
+          : (pathLower.includes('pull-leave') ? 'pull_leave' : 'pull')))
   );
 
   if (!isStaticPagesHost && proxyPath) {
@@ -710,9 +926,12 @@ export async function callHrmsCloudRelayEndpoint({
     }
     let fallbackToRelay = false;
     try {
+      const token = supabaseClient ? await getHrmsWorkspaceAccessToken(supabaseClient, false).catch(() => '') : '';
+      const reqHeaders = { 'Content-Type': 'application/json' };
+      if (token) reqHeaders.Authorization = `Bearer ${token}`;
       const resp = await fetchFn(proxyUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: reqHeaders,
         body: JSON.stringify({ webAppUrl, ...(payload || {}) })
       });
       if (resp.status === 404 || resp.status === 405) {

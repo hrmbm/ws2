@@ -12,6 +12,7 @@ import {
   enhanceSearchableSelect,
   renderChunkedRows
 } from '../common.js?v=20261124-hrga-workspace-22';
+import { recordWorkspaceActivity } from '../activity-log.js?v=20261124-hrga-workspace-22';
 import {
   OPS_SETTINGS_KEY,
   DRIVER_ADJUSTMENTS_KEY,
@@ -424,12 +425,30 @@ export async function renderDriverScheduleView(host, ctx) {
       } else {
         const { error } = await ctx.supabase.from('driver_daily_schedules').insert(newRow);
         if (error) {
-          errBox.textContent = `Gagal menyimpan jadwal driver: ${formatAppError(error)}`;
+          const msg = formatAppError(error);
+          void recordWorkspaceActivity(ctx, {
+            module: 'driver',
+            action: 'add_driver_schedule',
+            status: 'failed',
+            target_type: 'driver_daily_schedules',
+            target_id: `${newRow.employee_no}|${newRow.work_date}`,
+            summary: `Gagal menyimpan jadwal driver ${newRow.driver_name}`,
+            error_message: msg
+          });
+          errBox.textContent = `Gagal menyimpan jadwal driver: ${msg}`;
           return;
         }
         state.driverSchedules = [newRow, ...state.driverSchedules];
         syncOpsStateCache(state, ctx);
       }
+      void recordWorkspaceActivity(ctx, {
+        module: 'driver',
+        action: 'add_driver_schedule',
+        status: 'success',
+        target_type: 'driver_daily_schedules',
+        target_id: newRow.id,
+        summary: `Menambahkan jadwal driver ${newRow.driver_name} (${newRow.section}, ${newRow.work_date})`
+      });
       closeModal();
       await renderDriverScheduleView(host, ctx);
       showInlineBanner(host, `Jadwal ${newRow.driver_name} (${newRow.section}, ${newRow.work_date}) berhasil disimpan.`, 'ok');
@@ -459,12 +478,30 @@ export async function renderDriverScheduleView(host, ctx) {
       } else {
         const { error } = await ctx.supabase.from('driver_daily_schedules').delete().eq('id', id);
         if (error) {
-          showInlineBanner(host, `Gagal menghapus jadwal driver: ${formatAppError(error)}`, 'error');
+          const msg = formatAppError(error);
+          void recordWorkspaceActivity(ctx, {
+            module: 'driver',
+            action: 'delete_driver_schedule',
+            status: 'failed',
+            target_type: 'driver_daily_schedules',
+            target_id: id,
+            summary: 'Gagal menghapus jadwal driver',
+            error_message: msg
+          });
+          showInlineBanner(host, `Gagal menghapus jadwal driver: ${msg}`, 'error');
           return;
         }
         state.driverSchedules = state.driverSchedules.filter(s => s.id !== id);
         syncOpsStateCache(state, ctx);
       }
+      void recordWorkspaceActivity(ctx, {
+        module: 'driver',
+        action: 'delete_driver_schedule',
+        status: 'success',
+        target_type: 'driver_daily_schedules',
+        target_id: id,
+        summary: `Menghapus jadwal driver (${id})`
+      });
       await renderDriverScheduleView(host, ctx);
       showInlineBanner(host, 'Jadwal driver dihapus.', 'ok');
     }
@@ -713,10 +750,28 @@ export async function renderDriverManagementView(host, ctx) {
           if (error) throw error;
           syncOpsStateCache(state, ctx);
         } catch (err) {
-          showInlineBanner(host, `Gagal menyimpan koreksi abnormal: ${formatAppError(err)}`, 'error');
+          const msg = formatAppError(err);
+          void recordWorkspaceActivity(ctx, {
+            module: 'driver',
+            action: 'resolve_driver_abnormal',
+            status: 'failed',
+            target_type: 'driver_attendance_reconciliations',
+            target_id: `${row.employee_no}|${row.work_date}`,
+            summary: `Gagal menyimpan koreksi abnormal driver ${row.driver_name}`,
+            error_message: msg
+          });
+          showInlineBanner(host, `Gagal menyimpan koreksi abnormal: ${msg}`, 'error');
           return;
         }
       }
+      void recordWorkspaceActivity(ctx, {
+        module: 'driver',
+        action: 'resolve_driver_abnormal',
+        status: 'success',
+        target_type: 'driver_attendance_reconciliations',
+        target_id: `${row.employee_no}|${row.work_date}`,
+        summary: `Menyelesaikan case abnormal driver ${row.driver_name} (${formatDmyDash(row.work_date)})`
+      });
       delete host.dataset.drvEditKey;
       await renderDriverManagementView(host, ctx);
       showInlineBanner(host, `Case abnormal ${row.driver_name} (${formatDmyDash(row.work_date)}) berhasil diselesaikan dan siap masuk ke Report.`, 'ok');
@@ -874,6 +929,15 @@ export async function importDriverScheduleAction(ctx, { rawRows = [], replaceExi
     }
     invalidateOpsStateCache();
   }
+
+  void recordWorkspaceActivity(ctx, {
+    module: 'import',
+    action: 'import_driver_schedule',
+    status: 'success',
+    target_type: 'driver_daily_schedules',
+    summary: `Import ${parsed.rows.length} jadwal driver (${parsed.activityCount || 0} kegiatan)`,
+    details: { importedCount: parsed.rows.length, activityCount: parsed.activityCount || 0, replaceExisting }
+  });
 
   return {
     importedCount: parsed.rows.length,

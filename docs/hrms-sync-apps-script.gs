@@ -34,7 +34,13 @@ function handleHrgaSyncPost_(e) {
   }
 
   var action = body && body.action ? String(body.action) : '';
-  if (action !== 'hrms_sync_pull' && action !== 'hrms_sync_post' && action !== 'hrms_sync_pull_leave') {
+  if (
+    action !== 'hrms_sync_pull' &&
+    action !== 'hrms_sync_post' &&
+    action !== 'hrms_sync_pull_leave' &&
+    action !== 'hrms_sync_post_attendance' &&
+    action !== 'hrms_sync_post_leave'
+  ) {
     return null;
   }
 
@@ -104,6 +110,44 @@ function handleHrgaSyncPost_(e) {
         ok: true,
         batchId: batchId,
         queuedCount: items.length
+      });
+    }
+
+    if (action === 'hrms_sync_post_attendance') {
+      var attRes = uploadAbsensiData(auth.token, {
+        bulan: String(body.bulan || '').toUpperCase(),
+        tahun: String(body.tahun || ''),
+        rows: Array.isArray(body.rows) ? body.rows : []
+      });
+      if (!attRes || attRes.success === false) {
+        return jsonOutHrga_({ ok: false, error: (attRes && attRes.message) || 'Gagal mempost rekap absensi ke HRMS.' });
+      }
+      return jsonOutHrga_({
+        ok: true,
+        appliedCount: Number(attRes.count || (Array.isArray(body.entries) ? body.entries.length : 0)),
+        message: attRes.message || 'Rekap absensi berhasil disimpan di HRMS.'
+      });
+    }
+
+    if (action === 'hrms_sync_post_leave') {
+      var leaveEntries = Array.isArray(body.entries) ? body.entries : [];
+      var leaveApplied = 0;
+      var leaveErrors = [];
+      for (var li = 0; li < leaveEntries.length; li++) {
+        var lr = saveCutiKaryawan(auth.token, leaveEntries[li]);
+        if (!lr || lr.success === false) {
+          leaveErrors.push({ nik: leaveEntries[li].nik || '', error: (lr && lr.message) || 'gagal' });
+        } else {
+          leaveApplied++;
+        }
+      }
+      if (leaveApplied === 0 && leaveErrors.length > 0) {
+        return jsonOutHrga_({ ok: false, error: leaveErrors[0].error, details: leaveErrors });
+      }
+      return jsonOutHrga_({
+        ok: true,
+        appliedCount: leaveApplied,
+        errors: leaveErrors
       });
     }
   } catch (err) {
