@@ -4810,6 +4810,246 @@ test('Phase 31: Centralized activity log sanitization and HRMS Cloud Relay Post 
   assert.equal(leavePayload.entries[0].terbitCutiBaru, '10/03/26');
 });
 
+test('Phase 32: Attendance upload update/diff resolution, HR lock preservation, tap completion & cross-source isolation', () => {
+  const empA = { id: 'emp-a', employee_no: 'ST 1001', full_name: 'BUDI SANTOSO', department: 'IT', home_base: 'PASURUAN', company_entity: 'MITRA', employment_status: 'TETAP' };
+  const empB = { id: 'emp-b', employee_no: 'ST 1002', full_name: 'SITI AMINAH', department: 'HR', home_base: 'PASURUAN', company_entity: 'MITRA', employment_status: 'TETAP' };
+  const empC = { id: 'emp-c', employee_no: 'ST 1003', full_name: 'ANDI WIJAYA', department: 'FINANCE', home_base: 'PASURUAN', company_entity: 'MITRA', employment_status: 'TETAP' };
+  const empD = { id: 'emp-d', employee_no: 'ST 1004', full_name: 'DEWI LESTARI', department: 'GA', home_base: 'PASURUAN', company_entity: 'MITRA', employment_status: 'TETAP' };
+  const empLocked = { id: 'emp-l', employee_no: 'ST 1005', full_name: 'RUDI HARTONO', department: 'PRODUKSI', home_base: 'PASURUAN', company_entity: 'MITRA', employment_status: 'TETAP' };
+  const empReholz = { id: 'emp-r', employee_no: 'ST 061105', full_name: 'HERI PRASETYO', department: 'R & D', home_base: 'SURABAYA', company_entity: 'REHOLZ', employment_status: 'TETAP' };
+  const empAyuk = { id: 'emp-ayuk', employee_no: 'ST 260501', full_name: 'AYUK', department: 'HR GA', home_base: 'PASURUAN', company_entity: 'MITRA', employment_status: 'TETAP' };
+  const employees = [empA, empB, empC, empD, empLocked, empReholz, empAyuk];
+
+  const existingEvents = [
+    {
+      id: 'ev-a', source_type: 'laporan_absensi_sync', employee_id: 'emp-a', employee_no: 'ST 1001', employee_name: 'BUDI SANTOSO',
+      work_date: '2026-12-07', check_in: '07:20:00', check_out: '19:00:00', raw_code: 'H', source_status: 'M',
+      raw_payload: { ket: 'Ontime', area: 'Pasuruan' }, fingerprint: 'ST1001|2026-12-07|laporan_absensi_sync|07:20:00|19:00:00|H'
+    },
+    {
+      id: 'ev-b', source_type: 'laporan_absensi_sync', employee_id: 'emp-b', employee_no: 'ST 1002', employee_name: 'SITI AMINAH',
+      work_date: '2026-12-07', check_in: '07:25:00', check_out: '17:05:00', raw_code: 'H', source_status: 'M',
+      raw_payload: { area: 'Pasuruan' }, fingerprint: 'ST1002|2026-12-07|laporan_absensi_sync|07:25:00|17:05:00|H'
+    },
+    {
+      id: 'ev-c', source_type: 'laporan_absensi_sync', employee_id: 'emp-c', employee_no: 'ST 1003', employee_name: 'ANDI WIJAYA',
+      work_date: '2026-12-07', check_in: '15:20:00', check_out: '21:19:00', raw_code: 'H', source_status: 'M',
+      raw_payload: {}, fingerprint: 'ST1003|2026-12-07|laporan_absensi_sync|15:20:00|21:19:00|H'
+    },
+    {
+      id: 'ev-d', source_type: 'mitra_transaksi', employee_id: 'emp-d', employee_no: 'ST 1004', employee_name: 'DEWI LESTARI',
+      work_date: '2026-12-07', check_in: '07:20:00', check_out: '17:00:00', raw_code: 'M', source_status: 'M',
+      raw_payload: { ket: 'Ontime', area: 'Gedung A' }, fingerprint: 'ST1004|2026-12-07|mitra_transaksi|07:20:00|17:00:00|M'
+    },
+    {
+      id: 'ev-locked', source_type: 'laporan_absensi_sync', employee_id: 'emp-l', employee_no: 'ST 1005', employee_name: 'RUDI HARTONO',
+      work_date: '2026-12-07', check_in: '07:20:00', check_out: '17:00:00', raw_code: 'H', source_status: 'M',
+      raw_payload: {}, fingerprint: 'ST1005|2026-12-07|laporan_absensi_sync|07:20:00|17:00:00|H'
+    }
+  ];
+
+  // 1. Mixed batch: later check_in + earlier check_out, H->CT clearing punches, cleared snapshot row,
+  //    cleared ket+area metadata, identical duplicate, brand new row, and HR-locked manual row
+  const mixedBatch = buildAttendanceBatchResult({
+    filename: 'mixed-v27.xlsx',
+    sourceType: 'laporan_absensi_sync',
+    employees,
+    existingEvents,
+    existingReviews: [
+      { employee_no: 'ST 1005', work_date: '2026-12-07', final_code: 'S', is_confirmed: true }
+    ],
+    rawPunches: [
+      // Update A: later check_in (07:45) + earlier check_out (17:00) + cleared ket
+      { employee_no: 'ST 1001', employee_name: 'BUDI SANTOSO', work_date: '2026-12-07', check_in: '07:45:00', check_out: '17:00:00', raw_code: 'H', source_status: 'M', raw_payload: { ket: '', area: 'Pasuruan' } },
+      // Update B: H -> CT non-punch clears punches cleanly
+      { employee_no: 'ST 1002', employee_name: 'SITI AMINAH', work_date: '2026-12-07', check_in: '', check_out: '', raw_code: 'CT', source_status: 'CT', raw_payload: { timeOff: 'CT', area: 'Pasuruan' } },
+      // Update C: snapshot cleared to blank / '-' / PERLU_PEMERIKSAAN_HR
+      { employee_no: 'ST 1003', employee_name: 'ANDI WIJAYA', work_date: '2026-12-07', check_in: '', check_out: '', raw_code: '-', source_status: 'PERLU_PEMERIKSAAN_HR', raw_payload: {} },
+      // HR-locked row must be skipped without touching accepted/updated
+      { employee_no: 'ST 1005', employee_name: 'RUDI HARTONO', work_date: '2026-12-07', check_in: '08:30:00', check_out: '16:00:00', raw_code: 'H', source_status: 'M', raw_payload: {} },
+      // Identical duplicate on Dec 08 after inserting first, test both identical & cleared ket on separate call below:
+      // New row: Ayuk Dec 08
+      { employee_no: 'ST 260501', employee_name: 'AYUK', work_date: '2026-12-08', check_in: '07:19:00', check_out: '17:04:00', raw_code: 'H', source_status: 'M', raw_payload: {} }
+    ]
+  });
+
+  assert.equal(mixedBatch.accepted.length, 1);
+  assert.equal(mixedBatch.updated.length, 3);
+  assert.equal(mixedBatch.hrLockedSkippedCount, 1);
+  assert.equal(mixedBatch.hrLockedSkipped[0].employee_no, 'ST 1005');
+
+  const updA = mixedBatch.updated.find(u => u.employee_no === 'ST 1001');
+  assert.equal(updA.check_in, '07:45:00');
+  assert.equal(updA.check_out, '17:00:00');
+  assert.equal(updA.raw_payload.ket, '');
+
+  const updB = mixedBatch.updated.find(u => u.employee_no === 'ST 1002');
+  assert.equal(updB.check_in, '');
+  assert.equal(updB.check_out, '');
+  assert.equal(updB.source_status, 'CT');
+
+  const updC = mixedBatch.updated.find(u => u.employee_no === 'ST 1003');
+  assert.equal(updC.check_in, '');
+  assert.equal(updC.check_out, '');
+  assert.equal(updC.raw_code, '-');
+  assert.equal(updC.source_status, 'PERLU_PEMERIKSAAN_HR');
+
+  // 2. Identical duplicate is skipped, while clearing ket/area on existing event triggers updated
+  const dupRes = buildAttendanceBatchResult({
+    filename: 'dup.xlsx',
+    sourceType: 'mitra_transaksi',
+    employees,
+    existingEvents,
+    rawPunches: [
+      { employee_no: 'ST 1004', employee_name: 'DEWI LESTARI', work_date: '2026-12-07', check_in: '07:20:00', check_out: '17:00:00', raw_code: 'M', source_status: 'M', raw_payload: { ket: 'Ontime', area: 'Gedung A' } }
+    ]
+  });
+  assert.equal(dupRes.duplicateCount, 1);
+  assert.equal(dupRes.updated.length, 0);
+
+  const metaClearRes = buildAttendanceBatchResult({
+    filename: 'meta-clear.xlsx',
+    sourceType: 'mitra_transaksi',
+    employees,
+    existingEvents,
+    rawPunches: [
+      { employee_no: 'ST 1004', employee_name: 'DEWI LESTARI', work_date: '2026-12-07', check_in: '07:20:00', check_out: '17:00:00', raw_code: 'M', source_status: 'M', raw_payload: { ket: '', area: '' } }
+    ]
+  });
+  assert.equal(metaClearRes.updated.length, 1);
+  assert.equal(metaClearRes.updated[0].raw_payload.ket, '');
+  assert.equal(metaClearRes.updated[0].raw_payload.area, '');
+
+  // Complete mitra_transaksi pair replaces later check_in & earlier check_out
+  const mitraShrinkRes = buildAttendanceBatchResult({
+    filename: 'mitra-shrink.xlsx',
+    sourceType: 'mitra_transaksi',
+    employees,
+    existingEvents,
+    rawPunches: [
+      { employee_no: 'ST 1004', employee_name: 'DEWI LESTARI', work_date: '2026-12-07', punch_time: '07:45:00', direction: 'IN', raw_code: 'M', source_status: 'M' },
+      { employee_no: 'ST 1004', employee_name: 'DEWI LESTARI', work_date: '2026-12-07', punch_time: '16:30:00', direction: 'OUT', raw_code: 'M', source_status: 'M' }
+    ]
+  });
+  assert.equal(mitraShrinkRes.updated.length, 1);
+  assert.equal(mitraShrinkRes.updated[0].check_in, '07:45:00');
+  assert.equal(mitraShrinkRes.updated[0].check_out, '16:30:00');
+
+  // 3. Preserve mergePunchWindows export & Phase 23 evening tap completion + stale_morning_retry dedup
+  const winMerged = mergePunchWindows('07:20:00', '', '17:01:00', '17:03:00');
+  assert.equal(winMerged.check_in, '07:20:00');
+  assert.equal(winMerged.check_out, '17:03:00');
+
+  const tapStart = buildAttendanceBatchResult({
+    filename: 'tap1.xlsx',
+    sourceType: 'mitra_transaksi',
+    employees,
+    existingEvents: [],
+    rawPunches: [
+      { employee_no: 'ST 1001', employee_name: 'BUDI SANTOSO', work_date: '2026-12-09', punch_time: '07:20:00', raw_code: 'M', source_status: 'M' }
+    ]
+  });
+  assert.equal(tapStart.accepted.length, 1);
+
+  const staleMorningRetry = buildAttendanceBatchResult({
+    filename: 'tap-retry.xlsx',
+    sourceType: 'mitra_transaksi',
+    employees,
+    existingEvents: tapStart.accepted,
+    rawPunches: [
+      { employee_no: 'ST 1001', employee_name: 'BUDI SANTOSO', work_date: '2026-12-09', punch_time: '07:20:00', raw_code: 'M', source_status: 'M' }
+    ]
+  });
+  assert.equal(staleMorningRetry.duplicateCount, 1);
+
+  const tapComplete = buildAttendanceBatchResult({
+    filename: 'tap2.xlsx',
+    sourceType: 'mitra_transaksi',
+    employees,
+    existingEvents: tapStart.accepted,
+    rawPunches: [
+      { employee_no: 'ST 1001', employee_name: 'BUDI SANTOSO', work_date: '2026-12-09', punch_time: '17:01:00', raw_code: 'M', source_status: 'M' },
+      { employee_no: 'ST 1001', employee_name: 'BUDI SANTOSO', work_date: '2026-12-09', punch_time: '17:03:00', raw_code: 'M', source_status: 'M' }
+    ]
+  });
+  assert.equal(tapComplete.updated.length, 1);
+  assert.equal(tapComplete.updated[0].check_in, '07:20:00');
+  assert.equal(tapComplete.updated[0].check_out, '17:03:00');
+
+  // 4. Cross-source precedence: ST 061105 sync 08:14-17:01 (Late) must NOT be clobbered by mitra_transaksi 06:59;
+  //    blank sync row (ST 260501) still falls back to mitra_transaksi 07:19-17:04
+  const crossEvents = [
+    {
+      employee_no: 'ST 061105', work_date: '2026-12-07', source_type: 'laporan_absensi_sync',
+      check_in: '08:14:00', check_out: '17:01:00', raw_code: 'H', source_status: 'M',
+      raw_payload: { org: 'REHOLZ', ket: 'Late' }, created_at: '2026-12-10T10:00:00Z'
+    },
+    {
+      employee_no: 'ST 061105', work_date: '2026-12-07', source_type: 'mitra_transaksi',
+      check_in: '06:59:00', check_out: '', raw_code: 'M', source_status: 'M',
+      raw_payload: { ket: 'Ontime' }, created_at: '2026-12-09T10:00:00Z'
+    },
+    {
+      employee_no: 'ST 260501', work_date: '2026-12-08', source_type: 'laporan_absensi_sync',
+      check_in: '', check_out: '', raw_code: '-', source_status: 'PERLU_PEMERIKSAAN_HR',
+      raw_payload: {}, created_at: '2026-12-10T10:00:00Z'
+    },
+    {
+      employee_no: 'ST 260501', work_date: '2026-12-08', source_type: 'mitra_transaksi',
+      check_in: '07:19:00', check_out: '17:04:00', raw_code: 'M', source_status: 'M',
+      raw_payload: {}, created_at: '2026-12-09T10:00:00Z'
+    }
+  ];
+  const syncFirstSettings = {
+    ...DEFAULT_OPS_SETTINGS,
+    attendance: {
+      ...DEFAULT_OPS_SETTINGS.attendance,
+      sourcePriority: ['laporan_absensi_sync', 'mitra_transaksi', 'mitra_presensi', 'radin_xlsx']
+    }
+  };
+  const consolidated = consolidateCrossSourceEvents(crossEvents, syncFirstSettings.attendance.sourcePriority, '2026-12-06', '2026-12-10');
+  const heriMerged = consolidated.get('ST061105|2026-12-07');
+  assert.equal(heriMerged.check_in, '08:14:00');
+  assert.equal(heriMerged.check_out, '17:01:00');
+  assert.equal(isReholzKetOntime(heriMerged), false);
+
+  const ayukMerged = consolidated.get('ST260501|2026-12-08');
+  assert.equal(ayukMerged.check_in, '07:19:00');
+  assert.equal(ayukMerged.check_out, '17:04:00');
+
+  const staffEval = processStaffAttendancePeriod({
+    periodKey: '2027-01',
+    employees: [empReholz, empAyuk],
+    rawEvents: crossEvents,
+    settings: syncFirstSettings,
+    dateRange: { startDate: '2026-12-07', endDate: '2026-12-08' }
+  });
+  const heriDay = staffEval.summaries.find(s => s.employee_no === 'ST 061105').days.find(d => d.work_date === '2026-12-07');
+  assert.equal(heriDay.check_in, '08:14:00');
+  assert.equal(heriDay.check_out, '17:01:00');
+  assert.equal(heriDay.code, 'T');
+
+  const ayukDay = staffEval.summaries.find(s => s.employee_no === 'ST 260501').days.find(d => d.work_date === '2026-12-08');
+  assert.equal(ayukDay.check_in, '07:19:00');
+  assert.equal(ayukDay.check_out, '17:04:00');
+  assert.equal(ayukDay.code, 'H');
+
+  const mealEval = processStaffMealAllowanceReport({
+    anchorDateIso: '2026-12-08',
+    employees: [empReholz, empAyuk],
+    rawEvents: crossEvents,
+    settings: syncFirstSettings
+  });
+  const heriMeal = mealEval.rows.find(r => r.employee_no === 'ST 061105').days.find(d => d.work_date === '2026-12-07');
+  assert.equal(heriMeal.check_in, '08:14:00');
+  assert.equal(heriMeal.eligible, false);
+  const ayukMeal = mealEval.rows.find(r => r.employee_no === 'ST 260501').days.find(d => d.work_date === '2026-12-08');
+  assert.equal(ayukMeal.check_in, '07:19:00');
+  assert.equal(ayukMeal.eligible, true);
+  assert.equal(ayukMeal.amount, 10000);
+});
+
+
 
 
 

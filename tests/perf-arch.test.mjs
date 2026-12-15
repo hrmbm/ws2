@@ -1218,11 +1218,36 @@ test('Phase 31: SQL v26 batch upload fix, RLS hardening, System Settings activit
             assert.ok(!txt.includes(m), `Secret marker found in ${path.relative(ROOT, p)}`);
           }
         }
-      }
-    };
-    walk(absDir);
+      };
+      walk(absDir);
+    }
   }
 });
+
+test('Phase 32: SQL v27 attendance update/diff, HR-lock isolation, primary-first cross-source merge & UI summary', async () => {
+  const facadeText = readText('assets/js/ops-views.js');
+  assert.ok(Buffer.byteLength(facadeText, 'utf8') < 8 * 1024, 'ops-views.js facade must remain < 8 KB');
+  const opsMod = await import('../assets/js/ops-views.js');
+  assert.equal(Object.keys(opsMod).length, 34, 'ops-views.js facade must preserve exact 34 exports');
+
+  const sqlV27 = readText('database/migrations/20261223_hrga_v27_attendance_upload_update_diff.sql');
+  assert.ok(!/ALTER\s+TABLE\s+/i.test(sqlV27) && !/CREATE\s+TABLE\s+/i.test(sqlV27), 'v27 must NOT alter or create tables');
+  assert.ok(sqlV27.includes('CREATE OR REPLACE FUNCTION public.ingest_attendance_batch_rpc'));
+  assert.ok(sqlV27.includes('CREATE OR REPLACE FUNCTION public.upsert_attendance_batch_rpc'));
+  assert.ok(sqlV27.includes('CREATE OR REPLACE FUNCTION public.get_staff_attendance_computed_rpc'));
+  assert.ok(sqlV27.includes('CREATE OR REPLACE FUNCTION public.get_staff_meal_report_rpc'));
+  assert.ok(sqlV27.includes("p_mode text DEFAULT 'full'") && sqlV27.includes('AS MATERIALIZED'), 'v27 must preserve v25 p_mode & AS MATERIALIZED optimizations');
+  assert.ok(sqlV27.includes('created_at = now()'), 'v27 must refresh created_at on update');
+  assert.ok(sqlV27.includes('usable_rank'), 'v27 compute/meal RPCs must rank primary vs secondary sources deterministically');
+  assert.ok(sqlV27.includes('r.is_confirmed = false') && sqlV27.includes('r.is_confirmed = true'), 'v27 must protect is_confirmed=true while clearing stale is_confirmed=false reviews');
+  assert.ok(sqlV27.includes('public.att_norm_nik(r.employee_no) = public.att_norm_nik(g.raw_nik)'), 'v27 HR lock must also match by raw_nik');
+  assert.ok(!/FROM\s+public\.staff_attendance_reviews\s+r[\s\S]{0,300}r\.employee_id/.test(sqlV27), 'staff_attendance_reviews has no employee_id column');
+
+  const attViewsJs = readText('assets/js/views/ops-att-views.js');
+  assert.ok(attViewsJs.includes('baru`') && attViewsJs.includes('update`') && attViewsJs.includes('dikunci HR`') && attViewsJs.includes("breakdownParts.join(' · ')"));
+  assert.ok(attViewsJs.includes('is_confirmed === false') || attViewsJs.includes('.is_confirmed'));
+});
+
 
 
 

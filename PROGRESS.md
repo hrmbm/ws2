@@ -1203,4 +1203,42 @@
   - Menambahkan unit & architectural test Phase 31 di `tests/ops-logic.test.mjs` dan `tests/perf-arch.test.mjs`.
   - Menjalankan `node scripts/stamp-version.mjs` 2× berturut-turut (idempoten), `node --test tests/*.mjs`, `npm run build` (`esbuild`), `compile_applet`, `lint_applet`, audit 0 kebocoran secret di repo, restart dev server, dan verifikasi live HTTP `200 OK` di port `3000`.
 
+## Phase 32: Perbaikan Mekanisme Diff/Update Upload Absensi, Isolasi Penyesuaian Manual HR & Prioritas Sumber Silang
+
+### Segment 0: Temuan Audit Frontend, Backend PostgreSQL & Live Data (`osjikdsebniwnzancsjl`)
+- [x] **Sub-Segment 0.1 (Akar Masalah Upload Absensi Mengacu Data Lama / Ter-skip)**:
+  1. **Penggabungan Monotonik `min(in) / max(out)` saat Re-Upload (`att_fold_and_merge_punches` di `v25`/`v26` & `mergePunchWindows` di `attendance-logic.js`)**:
+     - Saat upload ulang pada sumber yang sama membawa perubahan jam masuk lebih siang (mis. `07:20 -> 07:45`), jam pulang lebih awal (mis. `19:00 -> 17:00`), perubahan status ke non-punch (`H -> CT/S/I/A/OFF`), atau pengosongan/koreksi baris harian di `laporan_absensi_sync` / `radin_xlsx` (mis. `15:20-21:19, H` dikoreksi menjadi `-` / kosong, terverifikasi pada data live `ST 260903` & `ST 260803`), logika lama tetap mempertahankan jam terawal (`least`) dan jam terjauh (`greatest`), menolak membersihkan jam atau status lama ketika nilai baru lemah/kosong, dan melaporkan baris sebagai duplikat sehingga hasil tetap mengacu pada upload sebelumnya.
+     - Pada `ingest_attendance_batch_rpc`, parameter `g.punch_arr` ikut dikirim ulang ke `att_fold_and_merge_punches` meskipun `g.inc_in` & `g.inc_out` sudah ter-fold, serta `ON CONFLICT (id) DO UPDATE` tidak memperbarui `created_at` dan hanya membandingkan sebagian field payload (`changedPayload` mengabaikan field yang dikosongkan seperti `ket`, `area`, `timeOff`, `shift`, `scheduleIn`, `scheduleOut`).
+  2. **Pencampuran Lintas Sumber di `merged_ev` (`get_staff_attendance_computed_rpc`, `get_staff_meal_report_rpc` & `consolidateCrossSourceEvents`)**:
+     - Query `merged_ev` menggunakan `min(s_in)`, `max(s_out)`, dan `bool_or(is_ket_ontime)` di seluruh sumber. Akibatnya, ketika `laporan_absensi_sync` diperbarui (mis. `ST 061105` `08:14 - 17:01`, `Ket = Late`), jam masuk lama dari `mitra_transaksi` (`06:59`) ikut menimpa jam sumber prioritas utama.
+  3. **Pembersihan Review Tidak Terkonfirmasi & Perlindungan Kunci Manual HR**:
+     - Pembersihan `staff_attendance_reviews WHERE is_confirmed = false` hanya dilakukan untuk baris `existing_id IS NOT NULL` yang memiliki kedua jam (`final_in` & `final_out`), sehingga baris baru (`existing_id IS NULL`) atau update status non-punch (`CT/S/I/A/L/OFF`) tidak membersihkan review sementara.
+     - Perlindungan kunci manual HR (`staff_attendance_reviews.is_confirmed = true`) harus dicek baik berdasarkan `att_norm_nik(employee_no)` maupun `employee_id`, dan tidak boleh pernah diubah oleh upload absensi baru.
+- [x] **Sub-Segment 0.2 (Plan Eksekusi Phase 32)**:
+  1. **Segment 1 — Migrasi SQL `v27` (`database/migrations/20261223_hrga_v27_attendance_upload_update_diff.sql`)**:
+     - Perbarui `ingest_attendance_batch_rpc` untuk membedakan secara presisi: **Baru (`accepted`)**, **Ubah/Update (`updated`)**, **Duplikat Identik (`duplicate`)**, dan **Terkunci Penyesuaian Manual HR (`hrLockedSkipped`)** (cegah overwrite `is_confirmed = true` secara mutlak).
+     - Terapkan resolusi re-upload deterministik (non-punch strong -> replace penuh; pasangan `in+out` lengkap -> replace penuh; snapshot `laporan_absensi_sync`/`radin_xlsx` kosong -> replace/clear; tap parsial `in`-only/`out`-only tetap menjaga pasangan tap berbeda jam & menolak degradasi oleh retry jam pagi saja), full diff payload (`IS DISTINCT FROM`), pembaruan `created_at = now()`, dan pembersihan `staff_attendance_reviews` (`is_confirmed = false`) untuk baris baru maupun update yang teresolusi/non-punch.
+     - Perbarui `upsert_attendance_batch_rpc` agar pembersihan field/status eksplisit tersimpan penuh, serta perbarui `merged_ev` di `get_staff_attendance_computed_rpc` & `get_staff_meal_report_rpc` agar sumber prioritas utama (`usable_rank ASC, prio ASC, created_at DESC`) tidak tertimpa jam sumber lain kecuali melengkapi satu sisi jam yang kosong (mempertahankan seluruh optimasi `v25`).
+  2. **Segment 2 — Penyelarasan Frontend (`assets/js/attendance-logic.js` & `assets/js/views/ops-att-views.js`)**:
+     - Samakan 1:1 resolusi diff & update di `buildAttendanceBatchResult` (mempertahankan `mergePunchWindows` & seluruh kontrak Phase 19/22/23/25), `consolidateCrossSourceEvents`, dan sinkronisasi UI/state di `ops-att-views.js` (tampilan bersih rincian `Baru` / `Update` / `Terkunci HR`).
+  3. **Segment 3 — Deploy Live, Tes Transaksi & Suite Otomatis**:
+     - Deploy `v27` ke Supabase live `osjikdsebniwnzancsjl`, jalankan tes rollback transaksi untuk skenario New / Update / Clear / Identical Duplicate / HR Lock / Cross-Source Precedence + benchmark latensi, tambah tes regresi Phase 32 di `tests/ops-logic.test.mjs` & `tests/perf-arch.test.mjs`, jalankan `stamp-version.mjs`, build/lint, audit keamanan, restart server, dan verifikasi live.
+
+### Segment 1: Migrasi SQL `v27` & Penyelarasan Frontend
+- [x] **Sub-Segment 1.1 (`database/migrations/20261223_hrga_v27_attendance_upload_update_diff.sql`)**:
+  - Membuat dan mendeploy (`HTTP 201`) migrasi `v27` ke Supabase live `osjikdsebniwnzancsjl`:
+    - Memperbarui `ingest_attendance_batch_rpc` dengan klasifikasi **Baru (`accepted`)**, **Ubah/Update (`updated`)**, **Duplikat Identik (`duplicate`)**, dan **Terkunci Manual HR (`hrLockedSkipped`)** berbasis proteksi ganda `staff_attendance_reviews (is_confirmed = true)` pada NIK kanonik maupun `raw_nik`, resolusi Kasus A–D (non-punch, pasangan lengkap `in+out`, snapshot kosong `laporan_absensi_sync`/`radin_xlsx`, tap parsial `in`-only/`out`-only), diff payload penuh (`IS DISTINCT FROM`), pembaruan `created_at = now()`, batas 20 `sourceRows`, dan pembersihan `staff_attendance_reviews (is_confirmed = false)` untuk baris baru maupun update yang teresolusi/non-punch.
+    - Memperbarui `upsert_attendance_batch_rpc` agar pembersihan `raw_code`/`source_status` tersimpan eksplisit beserta `created_at = now()`.
+    - Memperbarui `merged_ev` di `get_staff_attendance_computed_rpc` & `get_staff_meal_report_rpc` (`usable_rank ASC, prio ASC, created_at DESC NULLS LAST`) sambil menjaga penuh optimasi `v25` (`AS MATERIALIZED`, `p_mode`).
+- [x] **Sub-Segment 1.2 (`assets/js/attendance-logic.js` & `assets/js/views/ops-att-views.js`)**:
+  - Menyelaraskan 1:1 `buildAttendanceBatchResult`, `consolidateCrossSourceEvents`, pembersihan review tak terkonfirmasi pada state & REST fallback, dan ringkasan batch bersih (`baru · update · dikunci HR`) tanpa mengganggu `mergePunchWindows`.
+
+### Segment 2: Verifikasi Live Database, Regresi & Build
+- [x] **Sub-Segment 2.1 (Uji Rollback SQL Live & Benchmark)**:
+  - Uji transaksi `BEGIN ... ROLLBACK` 9 skenario penuh terhadap `ingest_attendance_batch_rpc` di live PostgreSQL lulus 100%: baris baru, duplikat identik, jam masuk lebih siang + jam pulang lebih awal (`07:45-17:00`) + hapus `ket`, snapshot dikosongkan (`PERLU_PEMERIKSAAN_HR`), update `CT` menghapus `is_confirmed = false`, kunci manual HR `is_confirmed = true` memblokir penimpaan & menjaga kedua tabel tetap utuh (`hrLockedSkippedCount = 1`), serta tap pagi + retry duplikat + tap sore (`07:20-17:03`).
+  - Verifikasi lintas sumber live: `ST 061105` (`2026-12-07`) mempertahankan `08:14:00 - 17:01:00` (`T`, tidak tertimpa tap `06:59` `mitra_transaksi`); `ST 260501` (`2026-12-08`) tetap jatuh mulus ke `mitra_transaksi` `07:19:00 - 17:04:00` (`H`, `Rp 10.000`). Latency & payload tetap ringan (`get_staff_attendance_computed_rpc('manage')`: **209.047 B**, **1.485 ms**; `get_staff_meal_report_rpc`: **211.988 B**, **1.708 ms**).
+- [x] **Sub-Segment 2.2 (Tes Phase 32, Stamping, Build, Lint & Verifikasi Server)**:
+  - Menambahkan tes regresi Phase 32 di `tests/ops-logic.test.mjs` dan `tests/perf-arch.test.mjs`, memverifikasi `node --check`, `node --test`, `node scripts/stamp-version.mjs` 2×, audit 0 kebocoran secret, `compile_applet` + `lint_applet`, dan live HTTP `200 OK` port `3000`.
+
 

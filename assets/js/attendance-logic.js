@@ -1566,6 +1566,12 @@ export function buildAttendanceBatchResult({
     const s = String(val || '').trim().toUpperCase();
     return !s || s === '-' || s === '—' || s === 'PERLU_PEMERIKSAAN_HR';
   };
+  const nonPunchStrongCodes = new Set(['S', 'I', 'A', 'CT', 'CI', 'PC', 'L', 'OFF', 'DS']);
+  const snapshotSources = new Set(['laporan_absensi_sync', 'radin_xlsx']);
+  const empByNik = new Map();
+  for (const e of employees || []) {
+    if (e?.employee_no) empByNik.set(compactNik(e.employee_no), e);
+  }
 
   const accepted = [];
   const updated = [];
@@ -1588,7 +1594,10 @@ export function buildAttendanceBatchResult({
 
     // Protect HR manually confirmed rows from being overwritten by any new upload
     const empDateKey = `${compactNik(ev.employee_no)}|${ev.work_date}`;
-    if (confirmedReviewSet.has(empDateKey)) {
+    const rawDateKey = ev.raw_payload?.sourceRows?.[0]?.raw_nik
+      ? `${compactNik(ev.raw_payload.sourceRows[0].raw_nik)}|${ev.work_date}`
+      : '';
+    if (confirmedReviewSet.has(empDateKey) || (rawDateKey && confirmedReviewSet.has(rawDateKey))) {
       hrLockedSkipped.push({
         employee_no: ev.employee_no,
         employee_name: ev.employee_name,
@@ -1600,11 +1609,63 @@ export function buildAttendanceBatchResult({
 
     const existingEv = existingByKey.get(key) || existingByFp.get(buildCanonicalFp(ev)) || null;
     if (existingEv) {
-      const oldInRaw = normalizeTimeString(existingEv.check_in || '');
-      const oldOutRaw = normalizeTimeString(existingEv.check_out || '');
-      const mergedPair = mergePunchWindows(oldInRaw, oldOutRaw, ev.check_in, ev.check_out);
-      const mergedIn = mergedPair.check_in;
-      const mergedOut = mergedPair.check_out;
+      const oldSan = sanitizePunchPair(existingEv.check_in || '', existingEv.check_out || '');
+      const oldInRaw = oldSan.check_in;
+      const oldOutRaw = oldSan.check_out;
+      const incSan = sanitizePunchPair(ev.check_in || '', ev.check_out || '');
+      const incIn = incSan.check_in;
+      const incOut = incSan.check_out;
+
+      const empMatch = (ev.employee_id && (employees || []).find(e => e.id === ev.employee_id)) || empByNik.get(compactNik(ev.employee_no)) || null;
+      const isReholzHint = isReholzEmployeeRecord(empMatch, ev);
+      const incNormCode = isAutoDayOffEvent(ev)
+        ? 'OFF'
+        : normalizeStaffAttendanceCode(ev.source_status || ev.raw_code || '', { isReholz: isReholzHint });
+      const isIncNonPunch = nonPunchStrongCodes.has(incNormCode);
+      const isSnapshotSource = snapshotSources.has(ev.source_type);
+
+      let resolvedIn = oldInRaw;
+      let resolvedOut = oldOutRaw;
+      if (isIncNonPunch) {
+        resolvedIn = incIn;
+        resolvedOut = incOut;
+      } else if (incIn && incOut) {
+        // Complete incoming pair replaces both punches directly (supports later check_in & earlier check_out)
+        resolvedIn = incIn;
+        resolvedOut = incOut;
+      } else if (!incIn && !incOut) {
+        // Snapshot sources (Laporan Absensi Sync / Radin) clear old punches; tap logs retain prior punches
+        if (isSnapshotSource) {
+          resolvedIn = '';
+          resolvedOut = '';
+        }
+      } else if (incIn && !incOut) {
+        if (incIn >= '12:00:00' && oldInRaw && oldInRaw < '12:00:00') {
+          resolvedIn = oldInRaw;
+          resolvedOut = incIn;
+        } else if (incIn < '12:00:00' && oldInRaw >= '12:00:00' && !oldOutRaw) {
+          resolvedIn = incIn;
+          resolvedOut = oldInRaw;
+        } else {
+          resolvedIn = incIn;
+          resolvedOut = oldOutRaw;
+        }
+      } else if (!incIn && incOut) {
+        if (oldInRaw && oldInRaw < '12:00:00') {
+          resolvedIn = oldInRaw;
+          resolvedOut = incOut;
+        } else if (oldInRaw >= '12:00:00' && !oldOutRaw) {
+          resolvedIn = '';
+          resolvedOut = incOut;
+        } else {
+          resolvedIn = oldInRaw;
+          resolvedOut = incOut;
+        }
+      }
+
+      const finalPair = sanitizePunchPair(resolvedIn, resolvedOut);
+      const mergedIn = finalPair.check_in;
+      const mergedOut = finalPair.check_out;
 
       const oldRaw = String(existingEv.raw_code || '');
       const oldStatus = String(existingEv.source_status || '');
@@ -1613,56 +1674,82 @@ export function buildAttendanceBatchResult({
 
       let mergedRaw = oldRaw;
       let mergedStatus = oldStatus;
-      if (!isWeakStatus(incStatus)) {
+      if (isIncNonPunch) {
+        mergedRaw = incRaw || incStatus || '';
+        mergedStatus = incStatus || incRaw || '';
+      } else if (!incIn && !incOut && isSnapshotSource) {
+        mergedRaw = incRaw || '';
+        mergedStatus = incStatus || '';
+      } else if (!isWeakStatus(incStatus)) {
         mergedRaw = incRaw || oldRaw;
         mergedStatus = incStatus;
       } else if ((mergedIn || mergedOut) && isWeakStatus(oldStatus)) {
         mergedRaw = !isWeakStatus(incRaw) ? incRaw : 'H';
         mergedStatus = mergedRaw === 'H' ? 'M' : mergedRaw;
-      } else if (!oldStatus) {
+      } else if (!oldStatus.trim()) {
         mergedRaw = incRaw;
         mergedStatus = incStatus;
       }
 
-      const oldKet = normKey(existingEv.raw_payload?.ket || '');
-      const incKet = normKey(ev.raw_payload?.ket || '');
-      const oldOrigCode = normKey(existingEv.raw_payload?.rawCode || existingEv.raw_payload?.attCode || '');
-      const incOrigCode = normKey(ev.raw_payload?.rawCode || ev.raw_payload?.attCode || '');
-      const oldArea = String(existingEv.raw_payload?.area || '').trim();
-      const incArea = String(ev.raw_payload?.area || '').trim();
+      const oldPayload = existingEv.raw_payload && typeof existingEv.raw_payload === 'object' ? existingEv.raw_payload : {};
+      const incPayload = ev.raw_payload && typeof ev.raw_payload === 'object' ? ev.raw_payload : {};
+      const oldKet = normKey(oldPayload.ket || '');
+      const incKet = normKey(incPayload.ket || '');
+      const oldOrigCode = normKey(oldPayload.rawCode || oldPayload.attCode || '');
+      const incOrigCode = normKey(incPayload.rawCode || incPayload.attCode || '');
+      const oldTimeOff = normKey(oldPayload.timeOff || oldPayload.timeOffCode || '');
+      const incTimeOff = normKey(incPayload.timeOff || incPayload.timeOffCode || '');
+      const oldArea = String(oldPayload.area || '').trim();
+      const incArea = String(incPayload.area || '').trim();
+      const oldShift = String(oldPayload.shift || '').trim();
+      const incShift = String(incPayload.shift || '').trim();
+      const oldSchedIn = String(oldPayload.scheduleIn || '').trim();
+      const incSchedIn = String(incPayload.scheduleIn || '').trim();
+      const oldSchedOut = String(oldPayload.scheduleOut || '').trim();
+      const incSchedOut = String(incPayload.scheduleOut || '').trim();
       const changedPayload = Boolean(
-        (incKet && incKet !== oldKet)
-        || (incOrigCode && incOrigCode !== oldOrigCode)
-        || (incArea && incArea !== oldArea)
+        incKet !== oldKet
+        || incOrigCode !== oldOrigCode
+        || incTimeOff !== oldTimeOff
+        || incArea !== oldArea
+        || incShift !== oldShift
+        || incSchedIn !== oldSchedIn
+        || incSchedOut !== oldSchedOut
       );
 
       const changedPunches = mergedIn !== oldInRaw || mergedOut !== oldOutRaw;
       const changedStatus = mergedRaw !== oldRaw || mergedStatus !== oldStatus;
       const changedException = Boolean(existingEv.is_exception) && !ev.is_exception;
+      const changedIdentity = Boolean(
+        (ev.employee_id && existingEv.employee_id !== ev.employee_id)
+        || compactNik(existingEv.employee_no || '') !== compactNik(ev.employee_no || '')
+      );
 
-      if (!changedPunches && !changedStatus && !changedException && !changedPayload) {
+      if (!changedPunches && !changedStatus && !changedException && !changedPayload && !changedIdentity) {
         duplicateCount++;
         continue;
       }
 
-      const prevTrace = Array.isArray(existingEv.raw_payload?.sourceRows) ? existingEv.raw_payload.sourceRows : [];
-      const incTrace = Array.isArray(ev.raw_payload?.sourceRows) ? ev.raw_payload.sourceRows : [];
+      const prevTrace = Array.isArray(oldPayload.sourceRows) ? oldPayload.sourceRows : [];
+      const incTrace = Array.isArray(incPayload.sourceRows) ? incPayload.sourceRows : [];
       const mergedPayload = {
-        ...(existingEv.raw_payload && typeof existingEv.raw_payload === 'object' ? existingEv.raw_payload : {}),
-        ...(ev.raw_payload && typeof ev.raw_payload === 'object' ? ev.raw_payload : {}),
-        sourceRows: [...prevTrace, ...incTrace]
+        ...oldPayload,
+        ...incPayload,
+        sourceRows: [...prevTrace, ...incTrace].slice(-20)
       };
       const mergedEv = {
         ...existingEv,
         ...ev,
         id: existingEv.id,
+        employee_id: ev.employee_id || existingEv.employee_id || null,
         check_in: mergedIn,
         check_out: mergedOut,
         raw_code: mergedRaw,
         source_status: mergedStatus,
         raw_payload: mergedPayload,
         is_exception: ev.is_exception,
-        exception_reason: ev.is_exception ? ev.exception_reason : ''
+        exception_reason: ev.is_exception ? ev.exception_reason : '',
+        created_at: new Date().toISOString()
       };
       let nextFp = buildCanonicalFp(mergedEv);
       if (existingFp.has(nextFp) && nextFp !== existingEv.fingerprint) {
@@ -1768,6 +1855,7 @@ export function consolidateCrossSourceEvents(rawEvents = [], sourcePriority = []
     const s = String(val || '').trim().toUpperCase();
     return !s || s === '-' || s === '—' || s === 'PERLU_PEMERIKSAAN_HR';
   };
+  const nonPunchStrongCodes = new Set(['S', 'I', 'A', 'CT', 'CI', 'PC', 'L', 'OFF', 'DS']);
 
   const buckets = new Map();
   for (const ev of rawEvents || []) {
@@ -1785,53 +1873,58 @@ export function consolidateCrossSourceEvents(rawEvents = [], sourcePriority = []
 
   const eventMap = new Map();
   for (const [k, list] of buckets.entries()) {
-    const ordered = [...list].sort((a, b) => {
-      const aSan = sanitizePunchPair(a.check_in, a.check_out);
-      const aStrong = !isWeakStatus(a.source_status || a.raw_code);
-      const bSan = sanitizePunchPair(b.check_in, b.check_out);
-      const bStrong = !isWeakStatus(b.source_status || b.raw_code);
-      const aUse = (aSan.check_in || aSan.check_out || aStrong) ? 0 : 1;
-      const bUse = (bSan.check_in || bSan.check_out || bStrong) ? 0 : 1;
-      if (aUse !== bUse) return aUse - bUse;
-      return priorityIndex(a.source_type) - priorityIndex(b.source_type);
+    const decorated = list.map(ev => {
+      const san = sanitizePunchPair(ev.check_in, ev.check_out);
+      const isReholz = isReholzEmployeeRecord(null, ev);
+      const normCode = isAutoDayOffEvent(ev)
+        ? 'OFF'
+        : normalizeStaffAttendanceCode(ev.source_status || ev.raw_code || '', { isReholz });
+      const isNonPunch = nonPunchStrongCodes.has(normCode);
+      const hasStrongStatus = isAutoDayOffEvent(ev) || !isWeakStatus(ev.source_status || ev.raw_code);
+      const hasPunch = Boolean(san.check_in || san.check_out);
+      const usableRank = ((hasPunch && hasStrongStatus) || isNonPunch)
+        ? 0
+        : ((hasStrongStatus || hasPunch) ? 1 : 2);
+      const ts = ev.created_at ? (Date.parse(ev.created_at) || 0) : 0;
+      return { ev, san, isNonPunch, hasStrongStatus, usableRank, ts };
     });
 
-    const primary = ordered[0];
-    let mergedIn = '';
-    let mergedOut = '';
-    let bestRawCode = '';
-    let bestSourceStatus = '';
-    let anyReholzOntime = false;
-    let mergedPayload = {};
+    decorated.sort((a, b) => {
+      if (a.usableRank !== b.usableRank) return a.usableRank - b.usableRank;
+      const pDiff = priorityIndex(a.ev.source_type) - priorityIndex(b.ev.source_type);
+      if (pDiff !== 0) return pDiff;
+      return b.ts - a.ts;
+    });
 
-    for (const ev of ordered) {
-      const merged = mergePunchWindows(mergedIn, mergedOut, ev.check_in || '', ev.check_out || '');
-      mergedIn = merged.check_in;
-      mergedOut = merged.check_out;
-      if (isReholzKetOntime(ev)) anyReholzOntime = true;
-      if (ev.raw_payload && typeof ev.raw_payload === 'object') {
-        mergedPayload = { ...ev.raw_payload, ...mergedPayload };
+    const primaryItem = decorated[0];
+    const primary = primaryItem.ev;
+    let mergedIn = primaryItem.san.check_in;
+    let mergedOut = primaryItem.san.check_out;
+
+    // Only fill missing punch side(s) from secondary non-nonPunch sources; never clobber primary's punches
+    if (!primaryItem.isNonPunch && (!mergedIn || !mergedOut)) {
+      if (!mergedIn) {
+        const morningItem = decorated.find(d => d !== primaryItem && !d.isNonPunch && d.san.check_in && d.san.check_in < '12:00:00');
+        const anyInItem = morningItem || decorated.find(d => d !== primaryItem && !d.isNonPunch && d.san.check_in);
+        if (anyInItem) mergedIn = anyInItem.san.check_in;
       }
-      if (!bestSourceStatus && !isWeakStatus(ev.source_status || ev.raw_code)) {
-        bestSourceStatus = ev.source_status || ev.raw_code || '';
-        bestRawCode = ev.raw_code || bestSourceStatus;
+      if (!mergedOut) {
+        const outItem = decorated.find(d => d !== primaryItem && !d.isNonPunch && d.san.check_out);
+        if (outItem) mergedOut = outItem.san.check_out;
       }
     }
-    if (anyReholzOntime && !mergedPayload.ket) {
-      mergedPayload.ket = 'Ontime';
-    }
-    if (!bestSourceStatus) {
-      bestSourceStatus = primary.source_status || '';
-      bestRawCode = primary.raw_code || '';
-    }
+
+    const sanitizedFinal = sanitizePunchPair(mergedIn, mergedOut);
+    mergedIn = sanitizedFinal.check_in;
+    mergedOut = sanitizedFinal.check_out;
 
     eventMap.set(k, {
       ...primary,
       check_in: mergedIn,
       check_out: mergedOut,
-      raw_code: bestRawCode,
-      source_status: bestSourceStatus,
-      raw_payload: mergedPayload
+      raw_code: primary.raw_code || '',
+      source_status: primary.source_status || '',
+      raw_payload: primary.raw_payload && typeof primary.raw_payload === 'object' ? { ...primary.raw_payload } : {}
     });
   }
   return eventMap;

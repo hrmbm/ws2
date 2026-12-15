@@ -18,7 +18,9 @@ import {
   normalizeUuidOrNull,
   computeOneYearLeaveEligibility,
   reconcileAnnualLeaveRecords,
-  parseHrmsLeavePullRows
+  parseHrmsLeavePullRows,
+  isAutoDayOffEvent,
+  normalizeStaffAttendanceCode
 } from '../attendance-logic.js?v=20261124-hrga-workspace-22';
 import {
   parseEmployeeWorksheetAoa,
@@ -257,8 +259,15 @@ export async function submitAttendanceBatch({
   }
 
   const touchedEvents = [...result.accepted, ...result.updated];
-  const completedKeys = result.updated
-    .filter(u => u.check_in && u.check_out)
+  const isResolvedAttendanceRow = u => {
+    if (!u || u.is_exception) return false;
+    if (u.check_in && u.check_out) return true;
+    if (isAutoDayOffEvent(u)) return true;
+    const normCode = normalizeStaffAttendanceCode(u.source_status || u.raw_code || '', { isReholz: u.source_type === 'radin_xlsx' });
+    return ['S', 'I', 'A', 'CT', 'CI', 'PC', 'L', 'OFF', 'DS'].includes(normCode);
+  };
+  const completedKeys = touchedEvents
+    .filter(isResolvedAttendanceRow)
     .map(u => ({ employee_no: u.employee_no, work_date: u.work_date }));
 
   let usedRpc = false;
@@ -357,10 +366,30 @@ export async function submitAttendanceBatch({
             errorMessage: `Batch tersimpan, namun sebagian pembaruan lanjutan gagal disimpan: ${formatAppError(firstErr)}`
           };
         }
-        const completedChunk = chunk.filter(u => u.check_in && u.check_out);
+        const completedChunk = chunk.filter(isResolvedAttendanceRow);
         if (completedChunk.length) {
+          try {
+            await Promise.all(
+              completedChunk.map(u =>
+                ctx.supabase
+                  .from('staff_attendance_reviews')
+                  .delete()
+                  .eq('employee_no', u.employee_no)
+                  .eq('work_date', u.work_date)
+                  .eq('is_confirmed', false)
+              )
+            );
+          } catch {}
+        }
+      }
+    }
+    const completedAccepted = result.accepted.filter(isResolvedAttendanceRow);
+    if (completedAccepted.length) {
+      for (let i = 0; i < completedAccepted.length; i += 20) {
+        const chunk = completedAccepted.slice(i, i + 20);
+        try {
           await Promise.all(
-            completedChunk.map(u =>
+            chunk.map(u =>
               ctx.supabase
                 .from('staff_attendance_reviews')
                 .delete()
@@ -368,8 +397,8 @@ export async function submitAttendanceBatch({
                 .eq('work_date', u.work_date)
                 .eq('is_confirmed', false)
             )
-          ).catch(() => {});
-        }
+          );
+        } catch {}
       }
     }
   }
@@ -483,6 +512,16 @@ export async function renderAttendanceUploadView(host, ctx) {
       const rejCount = Number(rec.rejectedRowCount || 0);
       const dataCount = Number(rec.dataRowCount || b.row_count || 0);
       const rowDisplay = rejCount > 0 ? `${dataCount} (${rejCount} ditolak)` : `${b.row_count ?? dataCount}`;
+      const hasBreakdown = rec.acceptedCount != null || rec.updatedCount != null || rec.hrLockedSkippedCount != null;
+      const newCount = Number(rec.acceptedCount || 0);
+      const updCount = Number(rec.updatedCount || 0);
+      const hrLockCount = Number(rec.hrLockedSkippedCount || 0);
+      const breakdownParts = [];
+      if (hasBreakdown) {
+        if (newCount) breakdownParts.push(`${newCount} baru`);
+        if (updCount) breakdownParts.push(`${updCount} update`);
+        if (hrLockCount) breakdownParts.push(`${hrLockCount} dikunci HR`);
+      }
       return `
       <tr>
         <td data-sort-value="${esc((b.created_at || '').slice(0, 19))}">${esc(formatDmyDash(b.created_at))} ${esc(String(b.created_at || '').slice(11, 16))}</td>
@@ -490,7 +529,7 @@ export async function renderAttendanceUploadView(host, ctx) {
         <td><span class="pill">${esc(b.source_type)}</span></td>
         <td data-sort-value="${esc(b.period_start || '')}">${esc(formatDmyDash(b.period_start, '-'))} s/d ${esc(formatDmyDash(b.period_end, '-'))}</td>
         <td class="num">${esc(rowDisplay)}</td>
-        <td class="num"><b>${b.inserted_count}</b></td>
+        <td class="num"><b>${b.inserted_count}</b>${breakdownParts.length ? `<div class="muted"><small>${esc(breakdownParts.join(' · '))}</small></div>` : ''}</td>
         <td class="num">${b.duplicate_count}</td>
         <td class="num">${b.exception_count ? `<span class="pill danger">${b.exception_count}</span>` : '<span class="pill green">0</span>'}</td>
         <td>${renderBatchStatusBadge(b.status)}</td>
@@ -628,10 +667,17 @@ export async function renderAttendanceUploadView(host, ctx) {
       return ex;
     });
     state.rawEvents = [...touchedMap.values(), ...updatedStateEvents];
-    if (result.updated.length && Array.isArray(state.staffReviews)) {
+    const touchedAll = [...result.accepted, ...result.updated];
+    if (touchedAll.length && Array.isArray(state.staffReviews)) {
       const completedSet = new Set(
-        result.updated
-          .filter(u => u.check_in && u.check_out)
+        touchedAll
+          .filter(u => {
+            if (!u || u.is_exception) return false;
+            if (u.check_in && u.check_out) return true;
+            if (isAutoDayOffEvent(u)) return true;
+            const normCode = normalizeStaffAttendanceCode(u.source_status || u.raw_code || '', { isReholz: u.source_type === 'radin_xlsx' });
+            return ['S', 'I', 'A', 'CT', 'CI', 'PC', 'L', 'OFF', 'DS'].includes(normCode);
+          })
           .map(u => `${compactNik(u.employee_no)}|${u.work_date}`)
       );
       if (completedSet.size) {
