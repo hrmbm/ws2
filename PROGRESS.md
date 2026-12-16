@@ -1278,6 +1278,42 @@
 - [x] **Sub-Segment 2.2 (Tes Phase 33, Stamping, Build, Lint & Verifikasi Server)**:
   - Menambahkan tes regresi Phase 33 di `tests/ops-logic.test.mjs` dan `tests/perf-arch.test.mjs`, menjalankan full test suite, `node scripts/stamp-version.mjs` 2×, audit 0 kebocoran secret, `compile_applet` + `lint_applet`, dan verifikasi live HTTP `200 OK` port `3000`.
 
+---
 
+## Phase 34: Seed SQL Rekap Absensi HRMS Jan–Nov 2026 (1.862 Baris), Aspek 6 Read-Only di `/PA`, Penilai Fleksibel Lintas Departemen & Clean UI
 
+### Segment 0: Hasil Reading, Analisa & Plan Eksekusi
+- [x] **Sub-Segment 0.1 (Reading & Analisa Skema Live HRMS + Kode Existing)**:
+  - Penarikan langsung `getRekapAbsensi` (Januari–November 2026) dari HRMS menghasilkan tepat **1.862 baris** valid (`0` NIK kosong) dengan kolom sumber `BAGIAN` untuk departemen karyawan.
+  - Identifikasi ketidakkonsistenan normalisasi NIK pada `compactNik()` (`assets/js/attendance-logic.js`: `.replace(/\s+/g, '').toUpperCase()`) vs scope PA sebelumnya; diselaraskan seragam pada `pa-logic.js`, `workspace-logic.js`, `ops-settings-views.js`, dan fungsi RLS SQL `can_access_pa_record`.
+  - Penelusuran `/assets/js/pa-portal.js` & `loadPerformanceAppraisals`: sebelumnya form `/PA` tidak memuat `monthlyRecaps` maupun ringkasan Desember dan menampilkan Aspek 6 hanya berupa kotak teks catatan tanpa rincian metrik/rubrik; pengguna membutuhkan visibilitas Aspek 6 secara read-only agar skor disiplin & rincian absensi 1 tahun terbaca jelas tanpa bisa diedit oleh penilai departemen.
+  - Penelusuran `ops-settings-views.js`, `admin.js`, dan `admin-modals.js`: penilai `/PA` perlu fleksibilitas penuh bagi Root Admin untuk mengatur kombinasi multi-departemen (mis. `PURCHASING` + `MAINTENANCE`) sekaligus karyawan khusus lintas departemen (`employeeNiks`) melalui tab **Portal /PA & Penilai** di *System & Settings*, tersinkron ke *User Management* dan RLS Supabase.
+  - Temuan integritas build: pengecekan full test suite mendeteksi salah impor `DEFAULT_CANONICAL_SLOCS` dari `workspace-logic.js` pada `ops-settings-views.js` (seharusnya dari `ops-settings-logic.js`), yang telah langsung diperbaiki.
+- [x] **Sub-Segment 0.2 (Plan Phase 34)**:
+  1. **Segment 1 — Seed Migrasi SQL `v30` & Hapus Tombol Pull Jan–Nov**: Tarik live HRMS Jan–Nov 2026 ke `database/migrations/20261226_hrga_v30_hrms_jan_nov_seed_and_pa_scopes.sql` (`1.862` baris ke `public.staff_attendance_monthly_recaps`, fungsi RLS `can_access_pa_record`, 0 kredensial tersimpan) dan hapus tombol/modal `Tarik Rekap Jan–Nov HRMS` di `Staff >> Reports`.
+  2. **Segment 2 — Konfigurasi Penilai Fleksibel Lintas Departemen & Staf Khusus**: Tambah dukungan `employeeNiks` di `pa-logic.js` dan `workspace-logic.js`, sinkronisasi `admin.js`/`admin-modals.js`, serta tab **Portal /PA & Penilai** di `ops-settings-views.js` + styling `workspace.css`.
+  3. **Segment 3 — Aspek 6 Read-Only di `/PA` & Clean UI**: Render kartu Aspek 6 terkunci (`is-locked` / `is-readonly`) dengan ringkasan absensi 1 tahun dari `monthlyRecaps` + Desember di `pa-portal.js`/`pa.css`, bersihkan teks panduan tidak perlu di `/pa/index.html`, `pa-portal.js`, `ops-staff-views.js`, dan `ops-pa-views.js`.
+  4. **Segment 4 — Regression Tests, Stamping, Compile & Lint**: Tambah tes Phase 34 di `tests/pa-logic.test.mjs`, selaraskan eksport/view count `tests/perf-arch.test.mjs`, jalankan `stamp-version.mjs` 2×, audit bebas kredensial, `compile_applet` + `lint_applet`, dan verifikasi server.
 
+### Segment 1: Seed Migrasi SQL `v30` & Penghapusan Tombol Tarik HRMS Jan–Nov
+- [x] **Sub-Segment 1.1 (`assets/js/pa-logic.js` & `database/migrations/20261226_hrga_v30_hrms_jan_nov_seed_and_pa_scopes.sql`)**:
+  - Memastikan `normalizeMonthlyRecapRow()` memetakan kolom `BAGIAN` dari HRMS ke `department`.
+  - Menghasilkan migrasi idempoten `20261226_hrga_v30_hrms_jan_nov_seed_and_pa_scopes.sql` berisi `CREATE TABLE IF NOT EXISTS public.staff_attendance_monthly_recaps`, 10 batch `INSERT ... ON CONFLICT (year, month, norm_nik) DO UPDATE` untuk **1.862 baris Jan–Nov 2026**, fungsi `public.can_access_pa_record(p_department text, p_norm_nik text)` dengan pola `'\s+'`, serta kebijakan RLS `performance_appraisals` (bebas kredensial).
+- [x] **Sub-Segment 1.2 (`assets/js/views/ops-staff-views.js`)**:
+  - Menghapus tombol `#ops-srep-pull-hrms-recap`, modal `openPullHrmsRecapModal()`, serta paragraf pengantar di `1. Rekap Absensi Staff`.
+
+### Segment 2: Penilai /PA Fleksibel Lintas Departemen & Karyawan Khusus
+- [x] **Sub-Segment 2.1 (`assets/js/workspace-logic.js`, `assets/js/pa-logic.js`, `assets/js/admin.js`, `assets/js/admin-modals.js`)**:
+  - Menambahkan normalisasi `employeeNiks` (`compactNik`) dan filter gabungan `(dept IN departments) OR (nik IN employeeNiks)`.
+  - Mengekspos helper permission/scope pada `buildOpsCtx()` (`admin.js`), menjaga `employeeNiks` tetap utuh saat edit di `User Management` (`admin-modals.js`), dan menampilkan ringkasan `+N staf`.
+- [x] **Sub-Segment 2.2 (`assets/js/views/ops-settings-views.js` & `assets/css/workspace.css`)**:
+  - Menambahkan tab `Portal /PA & Penilai` (`data-tab="pa"`) untuk Root Admin dengan pemilih akun penilai, toggle `Aktifkan Portal /PA` / `Hanya Portal /PA` / `Semua Departemen`, grid checkbox multi-departemen, picker staf khusus lintas departemen (`#ops-pa-emp-chips`), tabel ringkasan penilai, serta perbaikan impor `DEFAULT_CANONICAL_SLOCS` dari `ops-settings-logic.js`.
+
+### Segment 3: Aspek 6 Read-Only di Portal `/PA` & Clean UI
+- [x] **Sub-Segment 3.1 (`pa/index.html`, `assets/css/pa.css`, `assets/js/pa-portal.js`, `assets/js/views/ops-pa-views.js`)**:
+  - Memuat `monthlyRecaps` dan ringkasan Desember di `pa-portal.js`, menghitung otomatis Aspek 6 (`Disiplin`) melalui `aggregateOneYearAttendanceForEmployee` + `buildPaRecordSummary`, dan merender kartu `.pa-aspect-card.is-locked` read-only lengkap dengan 5 tier non-interaktif, metrik absensi 1 tahun, serta mempertahankan `aspect_6` saat simpan/kirim.
+  - Menghapus sub-judul login, teks instruksi pengisian, kotak catatan teks panjang, dan `ops-sub` panduan yang tidak perlu pada `/pa/index.html`, `pa-portal.js`, dan `ops-pa-views.js`.
+
+### Segment 4: Verifikasi Tes, Stamping, Compile & Lint
+- [x] **Sub-Segment 4.1 (`tests/pa-logic.test.mjs`, `tests/perf-arch.test.mjs`, `stamp-version.mjs`, Build & Server Check)**:
+  - Menambahkan tes regresi Phase 34 (`BAGIAN`, `employeeNiks` + multi-dept scope, validasi 1.862 baris v30 & bebas kredensial, serta kontrak read-only Aspek 6), menyelaraskan hitungan view/ekspor `perf-arch.test.mjs`, menjalankan `node scripts/stamp-version.mjs` 2×, `compile_applet` + `lint_applet`, dan memverifikasi port `3000`.

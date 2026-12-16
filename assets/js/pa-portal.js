@@ -14,11 +14,15 @@ import {
 } from './workspace-logic.js?v=20261124-hrga-workspace-22';
 import {
   PA_ASPECTS,
+  PA_ABSENCE_FIELDS,
   clampAspectScore,
+  aggregateOneYearAttendanceForEmployee,
   buildPaRecordSummary,
   filterEmployeesForPaScope
 } from './pa-logic.js?v=20261124-hrga-workspace-22';
 import {
+  callStaffComputedRpc,
+  loadMonthlyAttendanceRecaps,
   loadPerformanceAppraisals,
   savePerformanceAppraisal
 } from './views/ops-core.js?v=20261124-hrga-workspace-22';
@@ -27,6 +31,7 @@ import { SEED_EMPLOYEES } from './ops-seed-data.js?v=20261124-hrga-workspace-22'
 const USER_MENU_PERMISSIONS_KEY = 'user_menu_permissions_v1';
 const USER_PA_SCOPES_KEY = 'user_pa_scopes_v1';
 const PA_SUBJECTIVE_ASPECTS = PA_ASPECTS.slice(0, 5);
+const PA_DISCIPLINE_ASPECT = PA_ASPECTS[5];
 
 const isDemoMode = (() => {
   try {
@@ -38,9 +43,11 @@ const isDemoMode = (() => {
 })();
 
 let currentProfile = null;
-let currentPaScope = { allowed: false, allDepartments: false, paOnly: false, departments: [] };
+let currentPaScope = { allowed: false, allDepartments: false, paOnly: false, departments: [], employeeNiks: [] };
 let allEmployees = [];
 let scopedEmployees = [];
+let monthlyRecaps = [];
+let decRowByNik = new Map();
 let paByNik = new Map();
 let selectedYear = 2026;
 let selectedDept = 'ALL';
@@ -126,10 +133,30 @@ async function loadScopedEmployeesAndPa() {
     allEmployees = Array.isArray(data) ? data : [];
   }
   scopedEmployees = filterEmployeesForPaScope(allEmployees, currentPaScope);
-  const paRows = await loadPerformanceAppraisals(
-    { isDemoMode, supabase, profile: currentProfile },
-    { year: selectedYear }
-  );
+  const useLiveRpc = !isDemoMode && Boolean(supabase);
+  const [paRows, recapsRes, decRpcRes] = await Promise.all([
+    loadPerformanceAppraisals({ isDemoMode, supabase, profile: currentProfile }, { year: selectedYear }),
+    loadMonthlyAttendanceRecaps({ isDemoMode, supabase }, { year: selectedYear }).catch(() => []),
+    useLiveRpc
+      ? callStaffComputedRpc(supabase, {
+          startDate: `${selectedYear}-12-06`,
+          endDate: `${selectedYear}-12-31`,
+          entity: 'ALL',
+          mode: 'report'
+        }).catch(() => null)
+      : Promise.resolve(null)
+  ]);
+
+  monthlyRecaps = Array.isArray(recapsRes) ? recapsRes : [];
+  decRowByNik = new Map();
+  const decRows = Array.isArray(decRpcRes?.rows)
+    ? decRpcRes.rows
+    : (Array.isArray(decRpcRes?.data?.rows) ? decRpcRes.data.rows : []);
+  for (const r of decRows) {
+    const nk = compactNik(r?.employee_no || r?.norm_nik || '');
+    if (nk) decRowByNik.set(nk, r);
+  }
+
   paByNik = new Map(paRows.map(r => [compactNik(r.norm_nik || r.employee_no), r]));
   if (selectedNik && !scopedEmployees.some(e => compactNik(e.employee_no) === selectedNik)) {
     selectedNik = '';
@@ -155,8 +182,23 @@ function loadDraftForSelected() {
     draftState = null;
     return;
   }
-  const existing = paByNik.get(selectedNik) || {};
-  const summary = buildPaRecordSummary(existing, emp);
+  const existing = paByNik.get(selectedNik) || null;
+  const oneYearAtt = aggregateOneYearAttendanceForEmployee({
+    employee: emp,
+    year: selectedYear,
+    monthlyRecaps,
+    decemberSummaryRow: decRowByNik.get(selectedNik) || null
+  });
+  const summary = buildPaRecordSummary(
+    existing
+      ? {
+          ...existing,
+          aspect_6: existing.status === 'finalized' ? existing.aspect_6 : null
+        }
+      : {},
+    emp,
+    oneYearAtt
+  );
   draftState = {
     employee: emp,
     aspect_1: summary.aspect_1,
@@ -164,6 +206,9 @@ function loadDraftForSelected() {
     aspect_3: summary.aspect_3,
     aspect_4: summary.aspect_4,
     aspect_5: summary.aspect_5,
+    aspect_6: summary.aspect_6,
+    attendance_1yr: summary.attendance_1yr,
+    months_covered: oneYearAtt.months_covered || [],
     penilai_1: summary.penilai_1 || currentProfile?.displayName || '',
     evaluator_notes: summary.evaluator_notes || '',
     status: summary.status || 'draft'
@@ -184,24 +229,30 @@ function renderPortal() {
   const progressEl = $('#pa-progress-label');
   if (progressEl) progressEl.textContent = `${submittedCount} / ${totalEmp} terkirim`;
 
-  const deptScopeText = currentPaScope.allDepartments
-    ? 'Semua Departemen'
-    : (currentPaScope.departments.length ? currentPaScope.departments.join(', ') : 'Belum ada departemen');
+  const specificCount = Array.isArray(currentPaScope.employeeNiks) ? currentPaScope.employeeNiks.length : 0;
+  let deptScopeText = 'Belum ada cakupan';
+  if (currentPaScope.allDepartments) {
+    deptScopeText = 'Semua Departemen';
+  } else {
+    const scopeParts = [];
+    if (currentPaScope.departments.length) scopeParts.push(currentPaScope.departments.join(', '));
+    if (specificCount) scopeParts.push(`+${specificCount} staf khusus`);
+    if (scopeParts.length) deptScopeText = scopeParts.join(' · ');
+  }
   const scopeSummaryEl = $('#pa-scope-summary');
   if (scopeSummaryEl) scopeSummaryEl.textContent = deptScopeText;
 
   if (!currentPaScope.allowed) {
     main.innerHTML = `<div class="pa-empty-state">
-      <h2 style="margin:0 0 8px;color:var(--pa-ink)">Akses Portal /PA Belum Aktif</h2>
-      <p style="margin:0">Hubungi Root Admin HRD di User Management untuk mengaktifkan akses Portal /PA dan memilih departemen yang Anda pimpin.</p>
+      <h2 style="margin:0;color:var(--pa-ink)">Akses Portal /PA Belum Aktif</h2>
     </div>`;
     return;
   }
 
   if (!totalEmp) {
     main.innerHTML = `<div class="pa-empty-state">
-      <h2 style="margin:0 0 8px;color:var(--pa-ink)">Tidak Ada Karyawan di Departemen Anda</h2>
-      <p style="margin:0">Cakupan departemen akun ini: <b>${esc(deptScopeText)}</b>. Pastikan data departemen karyawan di Employee Directory sudah sesuai.</p>
+      <h2 style="margin:0 0 6px;color:var(--pa-ink)">Tidak Ada Karyawan</h2>
+      <p style="margin:0">Cakupan akun: <b>${esc(deptScopeText)}</b></p>
     </div>`;
     return;
   }
@@ -262,7 +313,7 @@ function renderPortal() {
               </div>
             </button>
           `;
-        }).join('') : `<div class="pa-empty-state" style="border:0;border-radius:0">Tidak ada karyawan yang cocok dengan filter.</div>`}
+        }).join('') : `<div class="pa-empty-state" style="border:0;border-radius:0">Tidak ada data.</div>`}
       </div>
     </section>
   `;
@@ -270,11 +321,13 @@ function renderPortal() {
   let formHtml = '';
   if (!draftState) {
     formHtml = `<section class="pa-form-pane ${!showFormMobile ? 'pa-mobile-hidden' : ''}">
-      <div class="pa-empty-state">Pilih karyawan dari daftar di sebelah kiri untuk mulai mengisi Performance Appraisal.</div>
+      <div class="pa-empty-state">Pilih karyawan untuk menilai.</div>
     </section>`;
   } else {
     const emp = draftState.employee;
     const subtotal = computeDraftSubtotal();
+    const a6Val = Number.isFinite(Number(draftState.aspect_6)) ? Number(draftState.aspect_6) : null;
+    const totalScore = subtotal + (a6Val ?? 0);
     const isFinalized = draftState.status === 'finalized';
 
     const aspectCardsHtml = PA_SUBJECTIVE_ASPECTS.map(asp => {
@@ -319,6 +372,48 @@ function renderPortal() {
       `;
     }).join('');
 
+    const att = draftState.attendance_1yr || {};
+    const aspect6CardHtml = `
+      <article class="pa-aspect-card is-locked" data-aspect-card="aspect_6" aria-label="Aspek 6 Disiplin (Read-Only)">
+        <div class="pa-aspect-head">
+          <div class="pa-aspect-title-group">
+            <span class="pa-aspect-num">${PA_DISCIPLINE_ASPECT.number}</span>
+            <div>
+              <h3>${esc(PA_DISCIPLINE_ASPECT.title)}</h3>
+              <p class="pa-aspect-sub">${esc(PA_DISCIPLINE_ASPECT.subtitle)}</p>
+            </div>
+          </div>
+          <span class="pa-aspect-max">Terkunci · Maks ${PA_DISCIPLINE_ASPECT.max}</span>
+        </div>
+        <div class="pa-tiers-grid">
+          ${PA_DISCIPLINE_ASPECT.tiers.map(t => {
+            const active = a6Val !== null && a6Val >= t.min && a6Val <= t.max;
+            return `
+              <div class="pa-tier-btn is-readonly ${active ? 'is-selected' : ''}">
+                <div class="pa-tier-top">
+                  <span>${esc(t.label)}</span>
+                  <span class="pa-tier-range">${t.min}–${t.max}</span>
+                </div>
+                <div class="pa-tier-desc">${esc(t.text)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        <div class="pa-att-mini-grid">
+          ${PA_ABSENCE_FIELDS.map(f => `
+            <div class="pa-att-mini-cell">
+              <span>${esc(f.label)}</span>
+              <b>${esc(Number(att[f.key] || 0))}</b>
+            </div>
+          `).join('')}
+        </div>
+        <div class="pa-locked-score-row">
+          <span>Nilai Aspek 6 (Read-Only)</span>
+          <span class="pa-locked-score-val">${a6Val !== null ? `${a6Val} / 20` : '— / 20'}</span>
+        </div>
+      </article>
+    `;
+
     formHtml = `
       <section class="pa-form-pane ${!showFormMobile ? 'pa-mobile-hidden' : ''}" aria-label="Formulir Penilaian Karyawan">
         <div class="pa-mobile-back-row">
@@ -337,26 +432,24 @@ function renderPortal() {
           </div>
         </div>
 
-        ${isFinalized ? `<div class="pa-hr-note-box" style="background:var(--pa-green-soft);border-color:#bbf7d0;color:var(--pa-green)"><b>Penilaian sudah difinalisasi HRD.</b> Anda tetap dapat meninjau nilai yang telah dikirim.</div>` : ''}
+        ${isFinalized ? `<div class="pa-hr-note-box" style="background:var(--pa-green-soft);border-color:#bbf7d0;color:var(--pa-green)"><b>Status: Final HR</b></div>` : ''}
 
         ${aspectCardsHtml}
+        ${aspect6CardHtml}
 
         <div class="pa-meta-card">
           <label>Penilai I (Pimpinan Departemen)
             <input type="text" id="pa-penilai-1" class="input" value="${esc(draftState.penilai_1)}" placeholder="Nama pimpinan penilai" ${isFinalized ? 'readonly' : ''}>
           </label>
-          <div class="pa-hr-note-box">
-            <b>Aspek 6 — Disiplin (Bobot 1–20):</b> Dihitung otomatis oleh HRD dari rekap absensi 1 tahun (Jan–Nov HRMS + Des Workspace) di menu <i>Staff &raquo; Performance Appraisal</i>.
-          </div>
           <label class="pa-span-2">Catatan Evaluasi Pimpinan (Opsional)
-            <textarea id="pa-evaluator-notes" class="textarea" rows="2" maxlength="1000" placeholder="Catatan pencapaian, kendala, atau rekomendasi pembinaan…" ${isFinalized ? 'readonly' : ''}>${esc(draftState.evaluator_notes)}</textarea>
+            <textarea id="pa-evaluator-notes" class="textarea" rows="2" maxlength="1000" placeholder="Catatan evaluasi…" ${isFinalized ? 'readonly' : ''}>${esc(draftState.evaluator_notes)}</textarea>
           </label>
         </div>
 
         <div class="pa-sticky-bar">
           <div class="pa-sticky-score">
             <span>Subtotal Aspek 1–5</span>
-            <b id="pa-sticky-subtotal" class="tabular-nums">${subtotal} / 80</b>
+            <b id="pa-sticky-subtotal" class="tabular-nums">${subtotal} / 80 · Total ${totalScore} / 100</b>
           </div>
           <div class="pa-sticky-actions">
             ${isFinalized ? '' : `
@@ -394,10 +487,11 @@ function syncScoreDomOnly(aspectKey) {
     });
   }
   const sub = computeDraftSubtotal();
+  const a6 = Number(draftState.aspect_6) || 0;
   const b1 = $('#pa-banner-subtotal');
   const b2 = $('#pa-sticky-subtotal');
   if (b1) b1.textContent = `${sub} / 80`;
-  if (b2) b2.textContent = `${sub} / 80`;
+  if (b2) b2.textContent = `${sub} / 80 · Total ${sub + a6} / 100`;
 }
 
 async function handleSavePa(targetStatus) {
@@ -432,6 +526,8 @@ async function handleSavePa(targetStatus) {
         aspect_3: draftState.aspect_3,
         aspect_4: draftState.aspect_4,
         aspect_5: draftState.aspect_5,
+        aspect_6: existing.status === 'finalized' ? (existing.aspect_6 ?? draftState.aspect_6) : draftState.aspect_6,
+        attendance_1yr: existing.status === 'finalized' ? (existing.attendance_1yr ?? draftState.attendance_1yr) : draftState.attendance_1yr,
         penilai_1: draftState.penilai_1 || currentProfile?.displayName || '',
         evaluator_notes: draftState.evaluator_notes || '',
         evaluator_nik: currentProfile?.employeeNik || currentProfile?.username || '',

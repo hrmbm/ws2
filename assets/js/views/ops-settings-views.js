@@ -12,9 +12,19 @@ import {
   formatDmyDash,
   verifyPinRevealPassword,
   isRootAdminAccount,
-  normalizeLoginIdentifier
+  normalizeLoginIdentifier,
+  normalizeUserMenuPermissions,
+  normalizeUserPaScopes,
+  getStoredViewsForUser,
+  getStoredPaScopeForUser,
+  STANDARD_DEFAULT_MENU_VIEWS,
+  resolvePaScopeForProfile
 } from '../workspace-logic.js?v=20261124-hrga-workspace-22';
 import {
+  filterEmployeesForPaScope
+} from '../pa-logic.js?v=20261124-hrga-workspace-22';
+import {
+  DEFAULT_CANONICAL_SLOCS,
   normalizeOpsSettings
 } from '../ops-settings-logic.js?v=20261124-hrga-workspace-22';
 import {
@@ -141,6 +151,7 @@ export async function renderOpsSettingsView(host, ctx) {
           <button type="button" class="tab-btn ${activeTab === 'cuti' ? 'active' : ''}" data-tab="cuti">Cuti Policy</button>
           <button type="button" class="tab-btn ${activeTab === 'stationery' ? 'active' : ''}" data-tab="stationery">Stationery &amp; Departemen</button>
           <button type="button" class="tab-btn ${activeTab === 'hrms' ? 'active' : ''}" data-tab="hrms">Integrasi HRMS</button>
+          <button type="button" class="tab-btn ${activeTab === 'pa' ? 'active' : ''}" data-tab="pa">Portal /PA &amp; Penilai</button>
           <button type="button" class="tab-btn ${activeTab === 'logs' ? 'active' : ''}" data-tab="logs">Log Aktivitas</button>
         </div>
       </div>
@@ -665,7 +676,94 @@ export async function renderOpsSettingsView(host, ctx) {
         </div>
       </div>
 
-      <!-- TAB 7: LOG AKTIVITAS -->
+      <!-- TAB 7: PORTAL /PA & PENILAI -->
+      <div class="card ops-card ${activeTab === 'pa' ? '' : 'hidden'}" data-panel="pa">
+        <div class="ops-head">
+          <div>
+            <h3>Konfigurasi Penilai Portal /PA</h3>
+          </div>
+          <div class="ops-actions">
+            ${isRootAdminAccount(ctx.profile || {})
+              ? '<button type="button" class="btn btn-primary" id="ops-pa-scope-save">Simpan Konfigurasi /PA</button>'
+              : '<span class="pill">Dikelola Root Admin</span>'}
+          </div>
+        </div>
+
+        <div class="ops-form-grid" style="margin-top:12px">
+          <label class="ops-field">
+            <span>Pilih Akun Penilai (Atasan)</span>
+            <select id="ops-pa-user-select" class="input">
+              <option value="">Memuat daftar user…</option>
+            </select>
+          </label>
+          <div class="ops-field">
+            <span>Cakupan Karyawan Aktif</span>
+            <div id="ops-pa-matched-summary" style="padding:8px 0;font-weight:600">—</div>
+          </div>
+        </div>
+
+        <div id="ops-pa-editor" class="ops-subbox" style="margin-top:12px">
+          <div style="display:flex;flex-wrap:wrap;gap:18px;margin-bottom:12px">
+            <label class="ops-check" style="margin:0">
+              <input type="checkbox" id="ops-pa-cfg-enabled">
+              <span>Aktifkan Portal /PA</span>
+            </label>
+            <label class="ops-check" style="margin:0">
+              <input type="checkbox" id="ops-pa-cfg-only">
+              <span>Hanya Portal /PA</span>
+            </label>
+            <label class="ops-check" style="margin:0">
+              <input type="checkbox" id="ops-pa-cfg-all-depts">
+              <span>Semua Departemen</span>
+            </label>
+          </div>
+
+          <div class="ops-subbox" style="background:var(--surface,#fff);margin-bottom:12px">
+            <div class="ops-head" style="margin-bottom:8px">
+              <h4>Akses Multi-Departemen</h4>
+              <div class="ops-actions">
+                <button type="button" class="btn btn-sm btn-secondary" id="ops-pa-dept-all">Pilih Semua</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="ops-pa-dept-clear">Kosongkan</button>
+              </div>
+            </div>
+            <div id="ops-pa-depts-grid" class="ops-pa-depts-grid"></div>
+          </div>
+
+          <div class="ops-subbox" style="background:var(--surface,#fff)">
+            <div class="ops-head" style="margin-bottom:8px">
+              <h4>Karyawan Khusus (Lintas Departemen)</h4>
+            </div>
+            <div class="ops-pa-emp-picker-row">
+              <select id="ops-pa-emp-pick" class="input">
+                ${empOptions('')}
+              </select>
+              <button type="button" class="btn btn-secondary" id="ops-pa-emp-add">+ Tambah</button>
+            </div>
+            <div id="ops-pa-emp-chips" class="ops-pa-emp-chips"></div>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="margin-top:14px">
+          <table data-no-filter="true">
+            <thead>
+              <tr>
+                <th>NIK</th>
+                <th>Nama Penilai</th>
+                <th>Mode</th>
+                <th>Departemen</th>
+                <th>Karyawan Khusus</th>
+                <th class="num">Total Ternilai</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="ops-pa-summary-tbody">
+              <tr><td colspan="7" class="empty">Memuat daftar penilai…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 8: LOG AKTIVITAS -->
       <div class="card ops-card ${activeTab === 'logs' ? '' : 'hidden'}" data-panel="logs">
         <div class="ops-head">
           <div>
@@ -884,6 +982,379 @@ export async function renderOpsSettingsView(host, ctx) {
     }
   });
 
+  const paUserSel = host.querySelector('#ops-pa-user-select');
+  const paMatchedEl = host.querySelector('#ops-pa-matched-summary');
+  const paEnabledInp = host.querySelector('#ops-pa-cfg-enabled');
+  const paOnlyInp = host.querySelector('#ops-pa-cfg-only');
+  const paAllDeptsInp = host.querySelector('#ops-pa-cfg-all-depts');
+  const paDeptsGrid = host.querySelector('#ops-pa-depts-grid');
+  const paEmpPickSel = host.querySelector('#ops-pa-emp-pick');
+  const paEmpAddBtn = host.querySelector('#ops-pa-emp-add');
+  const paEmpChipsEl = host.querySelector('#ops-pa-emp-chips');
+  const paSummaryTbody = host.querySelector('#ops-pa-summary-tbody');
+  const paSaveBtn = host.querySelector('#ops-pa-scope-save');
+
+  let paPortalUsers = [];
+  let draftPaScopes = {};
+  let draftMenuPerms = {};
+  let selectedPaUserKey = String(host.dataset.opsPaUserKey || '').trim();
+  let paConfigLoaded = false;
+  let paConfigDirty = false;
+
+  const activeNonAdminEmps = employees.filter(e => !/ADMIN/i.test(String(e.employee_no || '')));
+  const empByCompactNik = new Map(activeNonAdminEmps.map(e => [compactNik(e.employee_no || ''), e]));
+
+  const getUserScopeKey = u => normalizeLoginIdentifier(u?.employee_nik || u?.username || '');
+
+  const buildAllPaDepts = () => {
+    const set = new Set(DEFAULT_CANONICAL_SLOCS.map(d => String(d).trim().toUpperCase()));
+    for (const e of activeNonAdminEmps) {
+      const d = String(e.department || '').trim().replace(/\s+/g, ' ').toUpperCase();
+      if (d && d !== '-' && d !== '—') set.add(d);
+    }
+    for (const sc of Object.values(draftPaScopes || {})) {
+      for (const d of (sc?.departments || [])) {
+        const clean = String(d || '').trim().replace(/\s+/g, ' ').toUpperCase();
+        if (clean && clean !== '*') set.add(clean);
+      }
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'id'));
+  };
+
+  const getCurrentUserPaScopeDraft = user => {
+    if (!user) return { enabled: false, paOnly: false, allDepartments: false, departments: [], employeeNiks: [] };
+    const stored = getStoredPaScopeForUser(user, draftPaScopes);
+    const storedViews = getStoredViewsForUser(user, draftMenuPerms);
+    const effectiveViews = Array.isArray(storedViews) && storedViews.length ? storedViews : STANDARD_DEFAULT_MENU_VIEWS;
+    if (stored) {
+      return {
+        enabled: stored.enabled !== false,
+        paOnly: Boolean(stored.paOnly),
+        allDepartments: Boolean(stored.allDepartments),
+        departments: [...(stored.departments || [])],
+        employeeNiks: [...(stored.employeeNiks || [])]
+      };
+    }
+    return {
+      enabled: effectiveViews.includes('paPortal') || effectiveViews.includes('performanceAppraisal'),
+      paOnly: false,
+      allDepartments: effectiveViews.includes('performanceAppraisal'),
+      departments: [],
+      employeeNiks: []
+    };
+  };
+
+  const setDraftScopeForUser = (user, nextScope) => {
+    if (!user) return;
+    const empKey = normalizeLoginIdentifier(user.employee_nik || '');
+    const userKey = normalizeLoginIdentifier(user.username || '');
+    const cleanScope = {
+      enabled: Boolean(nextScope.enabled),
+      allDepartments: Boolean(nextScope.allDepartments),
+      paOnly: Boolean(nextScope.enabled && nextScope.paOnly),
+      departments: nextScope.allDepartments ? [] : [...(nextScope.departments || [])],
+      employeeNiks: nextScope.allDepartments ? [] : [...(nextScope.employeeNiks || [])]
+    };
+    if (empKey) draftPaScopes[empKey] = cleanScope;
+    if (userKey) draftPaScopes[userKey] = cleanScope;
+
+    const existingViews = getStoredViewsForUser(user, draftMenuPerms);
+    let nextViews = Array.isArray(existingViews) && existingViews.length
+      ? [...existingViews]
+      : [...STANDARD_DEFAULT_MENU_VIEWS];
+    if (cleanScope.enabled) {
+      if (cleanScope.paOnly) {
+        nextViews = ['paPortal'];
+      } else if (!nextViews.includes('paPortal')) {
+        nextViews.push('paPortal');
+      }
+    } else {
+      nextViews = nextViews.filter(v => v !== 'paPortal');
+      if (!nextViews.length) nextViews = ['dashboard'];
+    }
+    if (empKey) draftMenuPerms[empKey] = nextViews;
+    if (userKey) draftMenuPerms[userKey] = nextViews;
+    paConfigDirty = true;
+  };
+
+  const paintPaSummaryTable = () => {
+    if (!paSummaryTbody) return;
+    if (!paPortalUsers.length) {
+      paSummaryTbody.innerHTML = '<tr><td colspan="7" class="empty">Belum ada akun non-root di User Management.</td></tr>';
+      return;
+    }
+    paSummaryTbody.innerHTML = paPortalUsers.map(u => {
+      const uKey = getUserScopeKey(u);
+      const resolved = resolvePaScopeForProfile({ ...u, isRootAdmin: false }, draftMenuPerms, draftPaScopes);
+      const matchedCount = resolved.allowed ? filterEmployeesForPaScope(activeNonAdminEmps, resolved).length : 0;
+      const modeLabel = !resolved.allowed
+        ? '<span class="pill muted">Nonaktif</span>'
+        : (resolved.paOnly ? '<span class="pill green">Khusus /PA</span>' : '<span class="pill">Workspace + /PA</span>');
+      const deptLabel = !resolved.allowed
+        ? '—'
+        : (resolved.allDepartments
+            ? 'Semua Departemen'
+            : (resolved.departments.length ? resolved.departments.join(', ') : '—'));
+      const empCount = Array.isArray(resolved.employeeNiks) ? resolved.employeeNiks.length : 0;
+      const empLabel = empCount
+        ? resolved.employeeNiks.map(nk => empByCompactNik.get(nk)?.full_name || nk).join(', ')
+        : '—';
+      const isActive = uKey === selectedPaUserKey;
+      return `
+        <tr class="${isActive ? 'stf-row-selected' : ''}">
+          <td><code>${esc(u.employee_nik || u.username)}</code></td>
+          <td><b>${esc(u.display_name || '-')}</b></td>
+          <td>${modeLabel}</td>
+          <td>${esc(deptLabel)}</td>
+          <td>${esc(empLabel)}</td>
+          <td class="num"><b>${matchedCount}</b></td>
+          <td><button type="button" class="btn btn-sm btn-secondary ops-pa-pick-row" data-pa-user="${esc(uKey)}">${isActive ? 'Dipilih' : 'Atur'}</button></td>
+        </tr>
+      `;
+    }).join('');
+  };
+
+  const paintPaEditorForSelected = () => {
+    const user = paPortalUsers.find(u => getUserScopeKey(u) === selectedPaUserKey) || paPortalUsers[0] || null;
+    if (!user) {
+      if (paMatchedEl) paMatchedEl.textContent = 'Belum ada akun user non-root.';
+      if (paDeptsGrid) paDeptsGrid.innerHTML = '';
+      if (paEmpChipsEl) paEmpChipsEl.innerHTML = '';
+      paintPaSummaryTable();
+      return;
+    }
+    selectedPaUserKey = getUserScopeKey(user);
+    host.dataset.opsPaUserKey = selectedPaUserKey;
+    if (paUserSel && paUserSel.value !== selectedPaUserKey) {
+      paUserSel.value = selectedPaUserKey;
+      paUserSel._searchable?.sync?.();
+    }
+
+    const sc = getCurrentUserPaScopeDraft(user);
+    const canEditPa = isCallerRoot;
+    if (paEnabledInp) { paEnabledInp.checked = sc.enabled; paEnabledInp.disabled = !canEditPa; }
+    if (paOnlyInp) { paOnlyInp.checked = sc.paOnly; paOnlyInp.disabled = !canEditPa || !sc.enabled; }
+    if (paAllDeptsInp) { paAllDeptsInp.checked = sc.allDepartments; paAllDeptsInp.disabled = !canEditPa || !sc.enabled; }
+
+    const allDepts = buildAllPaDepts();
+    const selDeptSet = new Set(sc.departments || []);
+    if (paDeptsGrid) {
+      paDeptsGrid.innerHTML = allDepts.map(d => `
+        <label class="ops-check" style="margin:0">
+          <input type="checkbox" class="ops-pa-dept-cb" value="${esc(d)}" ${selDeptSet.has(d) ? 'checked' : ''} ${(!canEditPa || !sc.enabled || sc.allDepartments) ? 'disabled' : ''}>
+          <span>${esc(d)}</span>
+        </label>
+      `).join('');
+    }
+
+    const specNiks = Array.isArray(sc.employeeNiks) ? sc.employeeNiks : [];
+    if (paEmpPickSel) paEmpPickSel.disabled = !canEditPa || !sc.enabled || sc.allDepartments;
+    if (paEmpAddBtn) paEmpAddBtn.disabled = !canEditPa || !sc.enabled || sc.allDepartments;
+    if (paEmpChipsEl) {
+      paEmpChipsEl.innerHTML = specNiks.length
+        ? specNiks.map(nk => {
+            const emp = empByCompactNik.get(nk);
+            const lbl = emp ? `${emp.full_name} (${emp.employee_no} · ${emp.department || '-'})` : nk;
+            return `
+              <span class="ops-pa-emp-chip">
+                <span>${esc(lbl)}</span>
+                ${canEditPa && sc.enabled && !sc.allDepartments ? `<button type="button" class="ops-pa-chip-del" data-pa-del-nik="${esc(nk)}" aria-label="Hapus">×</button>` : ''}
+              </span>
+            `;
+          }).join('')
+        : '<span class="muted">Belum ada karyawan khusus dipilih.</span>';
+    }
+
+    const resolvedPreview = resolvePaScopeForProfile({ ...user, isRootAdmin: false }, draftMenuPerms, draftPaScopes);
+    const matchedCount = resolvedPreview.allowed ? filterEmployeesForPaScope(activeNonAdminEmps, resolvedPreview).length : 0;
+    if (paMatchedEl) {
+      paMatchedEl.textContent = resolvedPreview.allowed
+        ? `${matchedCount} karyawan aktif`
+        : 'Portal /PA nonaktif untuk akun ini';
+    }
+    paintPaSummaryTable();
+  };
+
+  const initPaConfigPanel = async () => {
+    try {
+      let users = [];
+      if (typeof ctx.getPortalUsers === 'function') {
+        users = await ctx.getPortalUsers().catch(() => []);
+      } else if (!ctx.isDemoMode && typeof ctx.supabase?.rpc === 'function') {
+        const res = await safeRpcCall(ctx.supabase, 'list_portal_users');
+        users = Array.isArray(res?.data) ? res.data : [];
+      }
+      paPortalUsers = (Array.isArray(users) ? users : []).filter(u => !isRootAdminAccount(u));
+
+      if (typeof ctx.getUserPaScopes === 'function') {
+        draftPaScopes = structuredClone(normalizeUserPaScopes(await Promise.resolve(ctx.getUserPaScopes()).catch(() => ({}))));
+      } else if (ctx.isDemoMode || !ctx.supabase) {
+        try { draftPaScopes = normalizeUserPaScopes(JSON.parse(localStorage.getItem('hrga_demo_user_pa_scopes_v1') || '{}')); } catch { draftPaScopes = {}; }
+      } else {
+        const { data } = await ctx.supabase.from('portal_settings').select('value').eq('key', 'user_pa_scopes_v1').maybeSingle();
+        draftPaScopes = normalizeUserPaScopes(data?.value || {});
+      }
+
+      if (typeof ctx.getUserMenuPermissions === 'function') {
+        draftMenuPerms = structuredClone(normalizeUserMenuPermissions(await Promise.resolve(ctx.getUserMenuPermissions()).catch(() => ({}))));
+      } else if (ctx.isDemoMode || !ctx.supabase) {
+        try { draftMenuPerms = normalizeUserMenuPermissions(JSON.parse(localStorage.getItem('hrga_demo_user_menu_perms_v1') || '{}')); } catch { draftMenuPerms = {}; }
+      } else {
+        const { data } = await ctx.supabase.from('portal_settings').select('value').eq('key', 'user_menu_permissions_v1').maybeSingle();
+        draftMenuPerms = normalizeUserMenuPermissions(data?.value || {});
+      }
+
+      if (paUserSel) {
+        paUserSel.innerHTML = paPortalUsers.length
+          ? paPortalUsers.map(u => {
+              const k = getUserScopeKey(u);
+              return `<option value="${esc(k)}">${esc(u.display_name || '-')} (${esc(u.employee_nik || u.username)})</option>`;
+            }).join('')
+          : '<option value="">Belum ada user non-root</option>';
+        if (!selectedPaUserKey || !paPortalUsers.some(u => getUserScopeKey(u) === selectedPaUserKey)) {
+          selectedPaUserKey = paPortalUsers[0] ? getUserScopeKey(paPortalUsers[0]) : '';
+        }
+        paUserSel.value = selectedPaUserKey;
+        enhanceSearchableSelect(paUserSel, { placeholder: 'Pilih akun penilai…' });
+      }
+      enhanceSearchableSelect(paEmpPickSel, { placeholder: 'Cari karyawan lintas departemen…' });
+      paConfigLoaded = true;
+      paintPaEditorForSelected();
+    } catch {
+      if (paMatchedEl) paMatchedEl.textContent = 'Gagal memuat daftar user.';
+    }
+  };
+
+  const commitPaScopeSave = async ({ silentBanner = false } = {}) => {
+    if (!isCallerRoot || !paConfigLoaded) return;
+    const cleanScopes = normalizeUserPaScopes(draftPaScopes);
+    const cleanPerms = normalizeUserMenuPermissions(draftMenuPerms);
+    if (typeof ctx.saveUserPaScopesAndMenuPerms === 'function') {
+      await ctx.saveUserPaScopesAndMenuPerms(cleanScopes, cleanPerms);
+    } else if (ctx.isDemoMode || !ctx.supabase) {
+      try {
+        localStorage.setItem('hrga_demo_user_pa_scopes_v1', JSON.stringify(cleanScopes));
+        localStorage.setItem('hrga_demo_user_menu_perms_v1', JSON.stringify(cleanPerms));
+      } catch {}
+    } else {
+      const { error } = await savePortalSettingsBatch(ctx.supabase, [
+        { key: 'user_pa_scopes_v1', value: cleanScopes },
+        { key: 'user_menu_permissions_v1', value: cleanPerms }
+      ]);
+      if (error) throw error;
+    }
+    paConfigDirty = false;
+    void recordWorkspaceActivity(ctx, {
+      module: 'settings',
+      action: 'save_pa_scopes',
+      status: 'success',
+      target_type: 'portal_settings',
+      target_id: 'user_pa_scopes_v1',
+      summary: `Menyimpan konfigurasi penilai Portal /PA (${Object.keys(cleanScopes).length} kunci)`
+    });
+    if (!silentBanner) {
+      showInlineBanner(host, 'Konfigurasi penilai Portal /PA berhasil disimpan.', 'ok');
+    }
+  };
+
+  const updateSelectedPaUserScope = mutator => {
+    const user = paPortalUsers.find(u => getUserScopeKey(u) === selectedPaUserKey);
+    if (!user || !isCallerRoot) return;
+    const next = getCurrentUserPaScopeDraft(user);
+    mutator(next);
+    setDraftScopeForUser(user, next);
+    paintPaEditorForSelected();
+  };
+
+  paUserSel?.addEventListener('change', () => {
+    selectedPaUserKey = paUserSel.value || '';
+    paintPaEditorForSelected();
+  });
+  paEnabledInp?.addEventListener('change', () => {
+    updateSelectedPaUserScope(sc => {
+      sc.enabled = paEnabledInp.checked;
+      if (!sc.enabled) sc.paOnly = false;
+    });
+  });
+  paOnlyInp?.addEventListener('change', () => {
+    updateSelectedPaUserScope(sc => {
+      sc.paOnly = paOnlyInp.checked;
+      if (sc.paOnly) sc.enabled = true;
+    });
+  });
+  paAllDeptsInp?.addEventListener('change', () => {
+    updateSelectedPaUserScope(sc => {
+      sc.allDepartments = paAllDeptsInp.checked;
+      if (sc.allDepartments) sc.enabled = true;
+    });
+  });
+  paDeptsGrid?.addEventListener('change', e => {
+    if (!e.target.classList?.contains('ops-pa-dept-cb')) return;
+    const checkedDepts = [...paDeptsGrid.querySelectorAll('.ops-pa-dept-cb:checked')].map(cb => cb.value);
+    updateSelectedPaUserScope(sc => {
+      sc.enabled = true;
+      sc.allDepartments = false;
+      sc.departments = checkedDepts;
+    });
+  });
+  host.querySelector('#ops-pa-dept-all')?.addEventListener('click', () => {
+    updateSelectedPaUserScope(sc => {
+      sc.enabled = true;
+      sc.allDepartments = false;
+      sc.departments = buildAllPaDepts();
+    });
+  });
+  host.querySelector('#ops-pa-dept-clear')?.addEventListener('click', () => {
+    updateSelectedPaUserScope(sc => {
+      sc.allDepartments = false;
+      sc.departments = [];
+    });
+  });
+  paEmpAddBtn?.addEventListener('click', () => {
+    const pickedNik = compactNik(paEmpPickSel?.value || '');
+    if (!pickedNik) return;
+    updateSelectedPaUserScope(sc => {
+      sc.enabled = true;
+      sc.allDepartments = false;
+      if (!sc.employeeNiks.includes(pickedNik)) sc.employeeNiks.push(pickedNik);
+    });
+    if (paEmpPickSel) {
+      paEmpPickSel.value = '';
+      paEmpPickSel._searchable?.sync?.();
+    }
+  });
+  paEmpChipsEl?.addEventListener('click', e => {
+    const delBtn = e.target.closest('[data-pa-del-nik]');
+    if (!delBtn) return;
+    const nik = delBtn.dataset.paDelNik;
+    updateSelectedPaUserScope(sc => {
+      sc.employeeNiks = sc.employeeNiks.filter(x => x !== nik);
+    });
+  });
+  paSummaryTbody?.addEventListener('click', e => {
+    const pickBtn = e.target.closest('[data-pa-user]');
+    if (!pickBtn) return;
+    selectedPaUserKey = pickBtn.dataset.paUser || '';
+    paintPaEditorForSelected();
+  });
+  paSaveBtn?.addEventListener('click', async () => {
+    paSaveBtn.disabled = true;
+    paSaveBtn.textContent = 'Menyimpan…';
+    try {
+      await commitPaScopeSave({ silentBanner: false });
+    } catch (err) {
+      showInlineBanner(host, formatAppError(err, 'Gagal menyimpan konfigurasi /PA.'), 'error');
+    } finally {
+      paSaveBtn.disabled = false;
+      paSaveBtn.textContent = 'Simpan Konfigurasi /PA';
+    }
+  });
+
+  const paInitPromise = initPaConfigPanel();
+  if (activeTab === 'pa') {
+    await paInitPromise;
+  }
+
   let logsOffset = 0;
   let logsTotal = 0;
   let logsSearchTimer = null;
@@ -978,6 +1449,8 @@ export async function renderOpsSettingsView(host, ctx) {
       host.querySelectorAll('[data-panel]').forEach(panel => panel.classList.toggle('hidden', panel.dataset.panel !== nextTab));
       if (nextTab === 'logs') {
         void loadAndRenderActivityLogs();
+      } else if (nextTab === 'pa') {
+        void paInitPromise.then(() => paintPaEditorForSelected());
       }
     });
   });
@@ -1541,6 +2014,9 @@ export async function renderOpsSettingsView(host, ctx) {
         if (error) throw error;
         invalidateOpsDomain(['settings']);
         syncOpsStateCache(state, ctx);
+      }
+      if (isCallerRoot && paConfigLoaded && paConfigDirty) {
+        await commitPaScopeSave({ silentBanner: true });
       }
       ctx.onHrmsConfigUpdated?.(nextHrms);
       void recordWorkspaceActivity(ctx, {

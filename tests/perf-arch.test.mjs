@@ -652,7 +652,7 @@ test('Phase 26: Restructured sidebar, clean Directory, Staff Management priority
   const opsViewsJs = readOpsBundleText();
   const wsCss = readText('assets/css/workspace.css');
 
-  // 1. Attendance Suite -> Staff strictly contains 6 items; Calendar & Conditional Holiday live in SYSTEM SETTINGS
+  // 1. Attendance Suite -> Staff contains 7 items including performanceAppraisal; Calendar & Conditional Holiday live in SYSTEM SETTINGS
   const staffSubMatch = indexHtml.match(/id="subgroup-staff"[\s\S]*?data-collapse-target="subgroup-drivers"/);
   assert.ok(staffSubMatch, 'index.html must contain #subgroup-staff');
   const staffViews = [...staffSubMatch[0].matchAll(/data-view="([^"]+)"/g)].map(m => m[1]);
@@ -662,7 +662,8 @@ test('Phase 26: Restructured sidebar, clean Directory, Staff Management priority
     'attendanceStaffLeave',
     'attendanceUpload',
     'attendanceStaffManagement',
-    'attendanceStaffReports'
+    'attendanceStaffReports',
+    'performanceAppraisal'
   ]);
   const sysGroupMatch = indexHtml.match(/id="group-access"[\s\S]*?<\/nav>/);
   assert.ok(sysGroupMatch && sysGroupMatch[0].includes('data-view="attendanceCalendar"') && sysGroupMatch[0].includes('data-view="attendanceStaffHoliday"'));
@@ -1043,11 +1044,11 @@ test('Phase 29: Fix .rpc().catch crash, SQL v24 p_mode + MATERIALIZED, zero-wate
 });
 
 test('Phase 30: Modular facade code-splitting, v25 hydration & slim domains, selective admin invalidation, and non-blocking PWA stamp', async () => {
-  // 1. Thin facade ops-views.js (< 8 KB) preserves all 34 public exports + modular views/ chunks exist
+  // 1. Thin facade ops-views.js (< 8 KB) preserves all 35 public exports + modular views/ chunks exist
   const facadeText = readText('assets/js/ops-views.js');
   assert.ok(Buffer.byteLength(facadeText, 'utf8') < 8 * 1024, 'ops-views.js facade must remain < 8 KB');
   const opsMod = await import('../assets/js/ops-views.js');
-  assert.equal(Object.keys(opsMod).length, 34, 'ops-views.js facade must preserve all 34 public exports');
+  assert.equal(Object.keys(opsMod).length, 35, 'ops-views.js facade must preserve all 35 public exports');
 
   for (const relChunk of [
     'assets/js/views/ops-core.js',
@@ -1167,7 +1168,7 @@ test('Phase 31: SQL v26 batch upload fix, RLS hardening, System Settings activit
   const facadeText = readText('assets/js/ops-views.js');
   assert.ok(Buffer.byteLength(facadeText, 'utf8') < 8 * 1024, 'ops-views.js facade must remain < 8 KB');
   const opsMod = await import('../assets/js/ops-views.js');
-  assert.equal(Object.keys(opsMod).length, 34, 'ops-views.js facade must preserve exact 34 exports');
+  assert.equal(Object.keys(opsMod).length, 35, 'ops-views.js facade must preserve exact 35 exports');
 
   const sqlV26 = readText('database/migrations/20261222_hrga_v26_upload_fix_logs_hrms_post.sql');
   assert.ok(sqlV26.includes('CREATE OR REPLACE FUNCTION public.ingest_attendance_batch_rpc'), 'v26 must update ingest_attendance_batch_rpc');
@@ -1228,7 +1229,7 @@ test('Phase 32: SQL v27 attendance update/diff, HR-lock isolation, primary-first
   const facadeText = readText('assets/js/ops-views.js');
   assert.ok(Buffer.byteLength(facadeText, 'utf8') < 8 * 1024, 'ops-views.js facade must remain < 8 KB');
   const opsMod = await import('../assets/js/ops-views.js');
-  assert.equal(Object.keys(opsMod).length, 34, 'ops-views.js facade must preserve exact 34 exports');
+  assert.equal(Object.keys(opsMod).length, 35, 'ops-views.js facade must preserve exact 35 exports');
 
   const sqlV27 = readText('database/migrations/20261223_hrga_v27_attendance_upload_update_diff.sql');
   assert.ok(!/ALTER\s+TABLE\s+/i.test(sqlV27) && !/CREATE\s+TABLE\s+/i.test(sqlV27), 'v27 must NOT alter or create tables');

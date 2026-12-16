@@ -3465,11 +3465,21 @@ export function normalizeUserPaScopes(raw = {}) {
         departments.push(clean);
       }
     }
+    const seenNiks = new Set();
+    const employeeNiks = [];
+    for (const n of (Array.isArray(val.employeeNiks) ? val.employeeNiks : [])) {
+      const cleanNik = String(n || '').trim().replace(/\s+/g, '').toUpperCase();
+      if (cleanNik && !seenNiks.has(cleanNik)) {
+        seenNiks.add(cleanNik);
+        employeeNiks.push(cleanNik);
+      }
+    }
     out[key] = {
       enabled: val.enabled !== false,
       allDepartments: Boolean(val.allDepartments),
       paOnly: Boolean(val.paOnly),
-      departments
+      departments,
+      employeeNiks
     };
   }
   return out;
@@ -3492,7 +3502,7 @@ export function getStoredPaScopeForUser(user = {}, scopeMap = {}) {
 
 export function resolvePaScopeForProfile(profile = {}, permMap = {}, scopeMap = {}) {
   if (isRootAdminAccount(profile)) {
-    return { allowed: true, allDepartments: true, paOnly: false, departments: [] };
+    return { allowed: true, allDepartments: true, paOnly: false, departments: [], employeeNiks: [] };
   }
   const allowedViews = resolveAllowedViewsForProfile(profile, permMap);
   const explicitScope = getStoredPaScopeForUser(profile, scopeMap);
@@ -3501,22 +3511,24 @@ export function resolvePaScopeForProfile(profile = {}, permMap = {}, scopeMap = 
   const nonGeneralViews = [...allowedViews].filter(v => v !== 'paPortal' && v !== 'dashboard');
   const paOnly = Boolean(explicitScope?.paOnly) || (hasPaPortal && nonGeneralViews.length === 0 && !allowedViews.has('dashboard'));
 
-  if (hasFullHrPa && (!explicitScope || explicitScope.allDepartments || !explicitScope.departments.length)) {
-    return { allowed: true, allDepartments: true, paOnly: false, departments: [] };
+  if (hasFullHrPa && (!explicitScope || explicitScope.allDepartments || (!explicitScope.departments.length && !explicitScope.employeeNiks.length))) {
+    return { allowed: true, allDepartments: true, paOnly: false, departments: [], employeeNiks: [] };
   }
   if (explicitScope) {
     return {
       allowed: hasPaPortal || hasFullHrPa,
       allDepartments: Boolean(explicitScope.allDepartments) || explicitScope.departments.includes('*'),
       paOnly,
-      departments: explicitScope.departments
+      departments: explicitScope.departments,
+      employeeNiks: explicitScope.employeeNiks || []
     };
   }
   return {
     allowed: hasPaPortal || hasFullHrPa,
     allDepartments: hasFullHrPa,
     paOnly,
-    departments: []
+    departments: [],
+    employeeNiks: []
   };
 }
 

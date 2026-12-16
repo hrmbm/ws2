@@ -214,7 +214,7 @@ export function normalizeMonthlyRecapRow(raw = {}, fallbackMeta = {}) {
     employee_no: empNo,
     norm_nik: norm,
     employee_name: String(safe.employee_name ?? safe.NAMA ?? safe.nama ?? fallbackMeta.employee_name ?? '').trim(),
-    department: String(safe.department ?? safe.DEPARTEMENT ?? safe.departement ?? fallbackMeta.department ?? '').trim(),
+    department: String(safe.department ?? safe.DEPARTEMENT ?? safe.departement ?? safe.BAGIAN ?? safe.bagian ?? fallbackMeta.department ?? '').trim(),
     company_entity: normalizeCompanyEntity(safe.company_entity ?? safe.PT ?? fallbackMeta.company_entity ?? 'MITRA'),
     h_days: toNum(safe.h_days ?? safe.H ?? safe.h ?? 0),
     s_days: toNum(safe.s_days ?? safe.S ?? safe.s ?? 0),
@@ -479,7 +479,7 @@ export function buildPaRecordSummary(record = {}, employee = {}, oneYearAttendan
   };
 }
 
-export function filterEmployeesForPaScope(employees = [], paScope = { allDepartments: false, departments: [] }) {
+export function filterEmployeesForPaScope(employees = [], paScope = { allDepartments: false, departments: [], employeeNiks: [] }) {
   const list = (Array.isArray(employees) ? employees : []).filter(e =>
     e && isEmployeeActive(e) && !/ADMIN/i.test(String(e.employee_no || ''))
   );
@@ -489,11 +489,17 @@ export function filterEmployeesForPaScope(employees = [], paScope = { allDepartm
       .map(d => String(d || '').trim().replace(/\s+/g, ' ').toUpperCase())
       .filter(Boolean)
   );
-  if (!allowedDepts.size) return [];
+  const allowedNiks = new Set(
+    (Array.isArray(paScope?.employeeNiks) ? paScope.employeeNiks : [])
+      .map(n => compactNik(n))
+      .filter(Boolean)
+  );
   if (allowedDepts.has('*')) return list;
+  if (!allowedDepts.size && !allowedNiks.size) return [];
   return list.filter(emp => {
     const dept = String(emp.department || '').trim().replace(/\s+/g, ' ').toUpperCase();
-    return dept && allowedDepts.has(dept);
+    const empNik = compactNik(emp.employee_no || '');
+    return (Boolean(dept) && allowedDepts.has(dept)) || (Boolean(empNik) && allowedNiks.has(empNik));
   });
 }
 

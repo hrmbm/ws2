@@ -719,7 +719,7 @@ export async function renderStaffPerformanceAppraisalView(host, ctx) {
           <div>
             <h2>Performance Appraisal (${currentYear})</h2>
             <p class="ops-sub">
-              Rekap Penilaian Aspek 1–5 dari Portal <code>/PA</code> + kalkulasi otomatis Aspek 6 (Disiplin) dari absensi 1 tahun (Jan–Nov HRMS: ${janNovLabels.length ? esc(janNovLabels.join(', ')) : 'belum ditarik'} · Des Workspace: mulai 6 Des).
+              Rekap Jan–Nov HRMS: ${janNovLabels.length ? `${monthsCoveredSet.size} / 11 bulan` : 'Belum tersedia'} · Des Workspace: mulai 6 Des
             </p>
           </div>
           <div class="ops-actions">
@@ -794,7 +794,6 @@ export async function renderStaffPerformanceAppraisalView(host, ctx) {
           <div class="ops-head" style="margin-bottom:8px;">
             <div>
               <h3>Daftar Karyawan (${filteredEntries.length})</h3>
-              <p class="ops-sub">Pilih karyawan untuk edit HR, preview Form PA, print PDF Legal Landscape, atau ekspor Excel.</p>
             </div>
           </div>
           <div class="table-wrap pa-roster-table-wrap">
@@ -831,7 +830,7 @@ export async function renderStaffPerformanceAppraisalView(host, ctx) {
                         </tr>
                       `;
                     }).join('')
-                  : '<tr><td colspan="7" class="empty">Tidak ada karyawan yang cocok dengan filter.</td></tr>'}
+                  : '<tr><td colspan="7" class="empty">Tidak ada data.</td></tr>'}
               </tbody>
             </table>
           </div>
@@ -840,7 +839,7 @@ export async function renderStaffPerformanceAppraisalView(host, ctx) {
         <div class="pa-detail-col" id="paDetailPane">
           ${activeEntry ? renderPaDetailPaneHtml(activeEntry) : `
             <div class="card ops-card">
-              <p class="ops-sub">Pilih salah satu karyawan di daftar kiri untuk melihat Formulir Evaluasi Kinerja.</p>
+              <p class="ops-sub">Belum ada karyawan terpilih.</p>
             </div>
           `}
         </div>
@@ -1060,7 +1059,6 @@ function renderPaDetailPaneHtml(entry) {
       <div class="ops-head" style="margin-bottom:8px;">
         <div>
           <h3>Preview Master Form PA (Sheet: Baru — Legal Landscape)</h3>
-          <p class="ops-sub">Tata letak persis seperti file Master Form PA/Form (2).xlsx sebelum dicetak PDF atau diekspor .xlsx.</p>
         </div>
       </div>
       <div class="pa-master-wrap" id="paMasterPreviewHost">

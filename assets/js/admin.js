@@ -6894,7 +6894,14 @@ function buildOpsCtx() {
     setLastDelta: d => { lastEmployeeDelta = d; },
     getHrmsConfig: loadHrmsConnectorConfig,
     onSaveHrmsConfig: saveHrmsConnectorConfig,
-    onHrmsConfigUpdated: cfg => { hrmsConnectorConfig = cfg; }
+    onHrmsConfigUpdated: cfg => { hrmsConnectorConfig = cfg; },
+    getUserMenuPermissions: () => loadUserMenuPermissions(),
+    getUserPaScopes: () => loadUserPaScopes(),
+    saveUserPaScopesAndMenuPerms: async (nextPaScopes, nextMenuPerms = null) => {
+      if (nextMenuPerms) await persistUserMenuPermissions(nextMenuPerms);
+      await persistUserPaScopes(nextPaScopes);
+      applyAdminProfileUi(currentAdminProfile);
+    }
   };
 }
 
@@ -8969,10 +8976,14 @@ async function renderUserManagement() {
     }
     const stored = getStoredViewsForUser(u, userMenuPermissions);
     const paScope = resolvePaScopeForProfile({ ...u, isRootAdmin: false }, userMenuPermissions, userPaScopes);
+    const paEmpCount = Array.isArray(paScope.employeeNiks) ? paScope.employeeNiks.length : 0;
+    const paScopeParts = [];
+    if (paScope.departments.length) paScopeParts.push(paScope.departments.join(', '));
+    if (paEmpCount) paScopeParts.push(`+${paEmpCount} staf`);
     const paSummary = paScope.allowed
       ? (paScope.allDepartments
           ? '/PA: Semua Dept'
-          : (paScope.departments.length ? `/PA: ${paScope.departments.join(', ')}` : '/PA: Aktif (Belum pilih dept)'))
+          : (paScopeParts.length ? `/PA: ${paScopeParts.join(' ')}` : '/PA: Aktif'))
       : '';
     const paLine = paSummary ? `<small class="table-subline">${esc(paSummary)}${paScope.paOnly ? ' · Khusus /PA' : ''}</small>` : '';
     if (!Array.isArray(stored)) {

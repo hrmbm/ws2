@@ -7767,10 +7767,53 @@ thead th.th-has-filter {
   }
 }
 
+.ops-pa-depts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+}
 
+.ops-pa-emp-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 
+.ops-pa-emp-picker-row .input {
+  flex: 1 1 260px;
+}
 
+.ops-pa-emp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
 
+.ops-pa-emp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 6px;
+  background: var(--canvas, #f8fafc);
+  font-size: 12.5px;
+  color: var(--ink, #0f172a);
+}
 
+.ops-pa-chip-del {
+  border: 0;
+  background: transparent;
+  color: #b91c1c;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
 
-
+.stf-row-selected td {
+  background: #e9f3f5;
+}

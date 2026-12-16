@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { read } from '../node_modules/xlsx/xlsx.mjs';
 import {
   PA_ASPECTS,
@@ -204,3 +206,66 @@ test('buildPaWorkbookBuffer preserves Master Form PA sheet structure and Legal L
   assert.equal(batchWb.Sheets[batchWb.SheetNames[0]]['F6']?.v, 'Budi Santoso');
   assert.equal(batchWb.Sheets[batchWb.SheetNames[1]]['F6']?.v, 'Dewi Lestari');
 });
+
+test('Phase 34: normalizeMonthlyRecapList maps live HRMS BAGIAN field and cross-dept + employeeNiks scoping works cleanly', () => {
+  const recaps = normalizeMonthlyRecapList([
+    { TAHUN: 2026, BULAN: 'MARET', NIK: 'ST 240101', NAMA: 'Andrianto', BAGIAN: 'PURCHASING', H: 24, T: 1 }
+  ]);
+  assert.equal(recaps.length, 1);
+  assert.equal(recaps[0].department, 'PURCHASING');
+  assert.equal(recaps[0].norm_nik, 'ST240101');
+
+  const employees = [
+    { employee_no: 'ST 240101', full_name: 'Buyer One', department: 'PURCHASING', employment_status: 'Aktif' },
+    { employee_no: 'ST 240102', full_name: 'Tech One', department: 'MAINTENANCE', employment_status: 'Aktif' },
+    { employee_no: 'ST 240103', full_name: 'Named Staff', department: 'QC', employment_status: 'Aktif' },
+    { employee_no: 'ST 240104', full_name: 'Other QC', department: 'QC', employment_status: 'Aktif' }
+  ];
+
+  const scopes = normalizeUserPaScopes({
+    ANDRIANTO: {
+      enabled: true,
+      paOnly: false,
+      allDepartments: false,
+      departments: ['PURCHASING', 'MAINTENANCE'],
+      employeeNiks: ['st 240103']
+    }
+  });
+  const resolved = resolvePaScopeForProfile(
+    { employeeNik: 'ANDRIANTO', username: 'ANDRIANTO', role: 'hr_admin' },
+    { ANDRIANTO: ['paPortal'] },
+    scopes
+  );
+
+  assert.equal(resolved.allowed, true);
+  assert.deepEqual(resolved.departments, ['PURCHASING', 'MAINTENANCE']);
+  assert.deepEqual(resolved.employeeNiks, ['ST240103']);
+
+  const visible = filterEmployeesForPaScope(employees, resolved);
+  assert.deepEqual(visible.map(e => e.employee_no), ['ST 240101', 'ST 240102', 'ST 240103']);
+});
+
+test('Phase 34: Jan-Nov HRMS seed migration v30, pull button removal, and read-only Aspect 6 in /PA', () => {
+  const root = process.cwd();
+  const sqlPath = path.join(root, 'database', 'migrations', '20261226_hrga_v30_hrms_jan_nov_seed_and_pa_scopes.sql');
+  const sql = fs.readFileSync(sqlPath, 'utf8');
+
+  assert.match(sql, /INSERT INTO public\.staff_attendance_monthly_recaps/);
+  assert.match(sql, /can_access_pa_record\(/);
+  assert.match(sql, /employeeNiks/);
+  assert.match(sql, /regexp_replace\([^,]+,\s*'\\s\+'/);
+  assert.doesNotMatch(sql, /regexp_replace\([^,]+,\s*'s\+'/);
+  assert.doesNotMatch(sql, /staffhr3@gmail\.com|hr3456/i);
+
+  const rowTuples = sql.match(/\(\s*2026\s*,\s*(?:[1-9]|10|11)\s*,/g) || [];
+  assert.equal(rowTuples.length, 1862);
+
+  const staffViewSrc = fs.readFileSync(path.join(root, 'assets', 'js', 'views', 'ops-staff-views.js'), 'utf8');
+  assert.doesNotMatch(staffViewSrc, /ops-srep-pull-hrms-recap|Tarik Rekap Jan/);
+
+  const paPortalSrc = fs.readFileSync(path.join(root, 'assets', 'js', 'pa-portal.js'), 'utf8');
+  assert.match(paPortalSrc, /pa-aspect-card is-locked/);
+  assert.match(paPortalSrc, /Nilai Aspek 6 \(Read-Only\)/);
+  assert.doesNotMatch(paPortalSrc, /data-score-input="aspect_6"|data-pick-aspect="aspect_6"|data-step-aspect="aspect_6"/);
+});
+

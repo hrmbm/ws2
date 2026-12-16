@@ -1724,11 +1724,11 @@ export function openUserModal({ existing = null, employees = [], menuPermissions
               <div style="display:flex;flex-wrap:wrap;gap:14px;margin:8px 0">
                 <label class="user-perm-item">
                   <input type="checkbox" id="user-pa-enabled">
-                  <span>Aktifkan Portal /PA (Penilaian Pimpinan Departemen)</span>
+                  <span>Aktifkan Portal /PA</span>
                 </label>
                 <label class="user-perm-item">
                   <input type="checkbox" id="user-pa-only">
-                  <span>Hanya Portal /PA (Arahkan langsung ke /PA saat login)</span>
+                  <span>Hanya Portal /PA</span>
                 </label>
                 <label class="user-perm-item">
                   <input type="checkbox" id="user-pa-all-depts">
@@ -1993,8 +1993,10 @@ export function openUserModal({ existing = null, employees = [], menuPermissions
       ? []
       : paDeptCheckboxes.filter(cb => cb.checked).map(cb => cb.value);
 
-    if (!editingRoot && paEnabled && !paAllDepts && !paDepartments.length) {
-      errorBox.textContent = 'Pilih minimal 1 departemen kelolaan untuk Portal /PA (atau centang Akses Semua Departemen).';
+    const preservedEmployeeNiks = editingRoot ? [] : (Array.isArray(existingPaScope?.employeeNiks) ? existingPaScope.employeeNiks : []);
+
+    if (!editingRoot && paEnabled && !paAllDepts && !paDepartments.length && !preservedEmployeeNiks.length) {
+      errorBox.textContent = 'Pilih minimal 1 departemen kelolaan atau karyawan khusus untuk Portal /PA.';
       return;
     }
 
@@ -2012,12 +2014,13 @@ export function openUserModal({ existing = null, employees = [], menuPermissions
       return;
     }
     const paScope = editingRoot
-      ? { enabled: true, allDepartments: true, paOnly: false, departments: [] }
+      ? { enabled: true, allDepartments: true, paOnly: false, departments: [], employeeNiks: [] }
       : {
           enabled: paEnabled,
           allDepartments: paAllDepts,
           paOnly,
-          departments: paAllDepts ? [] : paDepartments
+          departments: paAllDepts ? [] : paDepartments,
+          employeeNiks: paAllDepts ? [] : preservedEmployeeNiks
         };
 
     saveBtn.disabled = true;

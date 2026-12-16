@@ -47,13 +47,10 @@ import {
   buildHrmsAttendanceRecapPostPayload,
   normalizeHrmsConnectorConfig,
   hasCompleteHrmsConnectorConfig,
-  callHrmsCloudRelayEndpoint,
-  ABSENSI_MONTHS_JAN_TO_NOV,
-  HRMS_DEFAULT_WEB_APP_URL
+  callHrmsCloudRelayEndpoint
 } from '../hrms-sync-logic.js?v=20261124-hrga-workspace-22';
 import {
-  PA_MONTH_NAMES_DISPLAY,
-  normalizeMonthlyRecapList
+  PA_MONTH_NAMES_DISPLAY
 } from '../pa-logic.js?v=20261124-hrga-workspace-22';
 import {
   loadOpsState,
@@ -67,7 +64,6 @@ import {
   syncOpsStateCache,
   saveDemoOpsState,
   loadMonthlyAttendanceRecaps,
-  saveMonthlyAttendanceRecaps,
   getAllKnownEmployees,
   getStaffEmployeesList,
   STAFF_CODE_CLASS_MAP,
@@ -1897,7 +1893,7 @@ export async function renderStaffReportsView(host, ctx) {
       const cls = forPrint ? 'stf-print-table' : 'stf-matrix-table';
       const emptyMsg = rows.length
         ? ''
-        : `<tr><td colspan="14" class="empty">Belum ada data rekap HRMS untuk bulan ${esc(hCtx.monthLabel || periodKey)}. Klik <b>Tarik Rekap Jan–Nov HRMS</b> untuk menarik data dari HRMS.</td></tr>`;
+        : `<tr><td colspan="14" class="empty">Belum ada data rekap absensi untuk bulan ${esc(hCtx.monthLabel || periodKey)}.</td></tr>`;
       return `
         <table class="${cls}" data-no-filter="true">
           <thead>
@@ -1996,7 +1992,7 @@ export async function renderStaffReportsView(host, ctx) {
     const printSlot = host.querySelector('#ops-srep-print-slot');
     if (printSlot) {
       printSlot.innerHTML = activeCard === 'absensi'
-        ? `${`<button type="button" class="btn btn-secondary" id="ops-srep-pull-hrms-recap">Tarik Rekap Jan–Nov HRMS</button>`}${!isHistoricalView && canPostAtt ? '<button type="button" class="btn btn-secondary" id="ops-srep-post-hrms">Post ke HRMS</button>' : ''}<button type="button" class="btn btn-secondary" id="ops-srep-print">Cetak / PDF</button>`
+        ? `${!isHistoricalView && canPostAtt ? '<button type="button" class="btn btn-secondary" id="ops-srep-post-hrms">Post ke HRMS</button>' : ''}<button type="button" class="btn btn-secondary" id="ops-srep-print">Cetak / PDF</button>`
         : `<button type="button" class="btn btn-secondary" id="ops-srep-print-dept">Print Per Departemen</button>
            <button type="button" class="btn btn-secondary" id="ops-srep-print-global">Print Global</button>`;
     }
@@ -2027,8 +2023,7 @@ export async function renderStaffReportsView(host, ctx) {
         <div class="card ops-card">
           <div class="drv-upah-toolbar">
             <div>
-              <h3>1. Rekap Absensi Staff (HRMS) — ${esc(absCtx?.monthLabel || periodKey)}</h3>
-              <p class="ops-empty-hint" style="margin:6px 0 0">Periode Jan–Nov menampilkan rekap bulanan yang ditarik dari HRMS (S, I, A, T, PA, CT, PC, L, DS) tanpa rincian tap harian maupun CI. Pencatatan absensi harian detail dimulai pada 6 Desember ${repYearNum}.</p>
+              <h3>1. Rekap Absensi Staff — ${esc(absCtx?.monthLabel || periodKey)}</h3>
               <div class="stf-legend-row">${legendHtml}</div>
             </div>
             <div class="ops-actions">
@@ -2256,101 +2251,6 @@ export async function renderStaffReportsView(host, ctx) {
     }
   });
 
-  const openPullHrmsRecapModal = async () => {
-    const rawCfg = (typeof ctx.getHrmsConfig === 'function' ? await Promise.resolve(ctx.getHrmsConfig()).catch(() => null) : null)
-      || state.hrmsConfig
-      || readStoredDemoHrmsConfig()
-      || {};
-    const cfg = normalizeHrmsConnectorConfig(rawCfg);
-    const defaultYear = String(host.dataset.staffRepPeriod || '2026-11').slice(0, 4) || '2026';
-
-    const overlay = document.createElement('div');
-    overlay.className = 'modal-backdrop';
-    overlay.innerHTML = `
-      <section class="employee-modal-card" style="width:min(540px,96vw)" role="dialog" aria-modal="true" aria-labelledby="hrms-pull-modal-title">
-        <div class="employee-modal-head">
-          <div>
-            <small>HRMS CLOUD RELAY · REKAP BULANAN</small>
-            <h2 id="hrms-pull-modal-title">Tarik Rekap Absensi HRMS (Jan–Nov)</h2>
-          </div>
-          <button type="button" class="modal-close" data-close-pull-modal aria-label="Tutup">×</button>
-        </div>
-        <div style="display:grid;gap:12px">
-          <p class="ops-empty-hint" style="margin:0">Menarik rekap absensi bulanan historis (Januari–November) dari HRMS dan menyimpannya ke database untuk <b>Staff Reports</b> dan kalkulasi <b>Aspek 6 (Disiplin) Performance Appraisal</b>.</p>
-          <label>Tahun Data
-            <input type="number" id="hrms-pull-year" class="input" value="${esc(defaultYear)}" min="2020" max="2099">
-          </label>
-          <label>URL Web App Google Apps Script HRMS
-            <input type="url" id="hrms-pull-url" class="input" value="${esc(cfg.webAppUrl || HRMS_DEFAULT_WEB_APP_URL)}" placeholder="https://script.google.com/macros/s/.../exec">
-          </label>
-          <div class="employee-form-grid" style="padding:0">
-            <label>Email HRMS
-              <input type="email" id="hrms-pull-email" class="input" value="${esc(cfg.email || '')}" placeholder="kosongkan jika sudah diset di .env">
-            </label>
-            <label>Password HRMS
-              <input type="password" id="hrms-pull-pass" class="input" value="${esc(cfg.password || '')}" placeholder="kosongkan jika sudah diset di .env">
-            </label>
-          </div>
-          <div id="hrms-pull-status" class="ops-empty-hint" style="margin:0"></div>
-        </div>
-        <div class="employee-modal-actions">
-          <button type="button" class="btn btn-secondary" data-close-pull-modal>Batal</button>
-          <button type="button" class="btn btn-primary" id="hrms-pull-exec">Tarik &amp; Simpan Jan–Nov</button>
-        </div>
-      </section>
-    `;
-    document.body.appendChild(overlay);
-    const close = () => overlay.remove();
-    overlay.querySelectorAll('[data-close-pull-modal]').forEach(el => el.addEventListener('click', close));
-    overlay.addEventListener('click', ev => { if (ev.target === overlay) close(); });
-
-    overlay.querySelector('#hrms-pull-exec')?.addEventListener('click', async () => {
-      const btn = overlay.querySelector('#hrms-pull-exec');
-      const statusEl = overlay.querySelector('#hrms-pull-status');
-      const yearVal = String(overlay.querySelector('#hrms-pull-year')?.value || '2026').trim();
-      const webAppUrl = String(overlay.querySelector('#hrms-pull-url')?.value || cfg.webAppUrl || HRMS_DEFAULT_WEB_APP_URL).trim();
-      const email = String(overlay.querySelector('#hrms-pull-email')?.value || '').trim();
-      const password = String(overlay.querySelector('#hrms-pull-pass')?.value || '');
-
-      btn.disabled = true;
-      btn.textContent = 'Menarik dari HRMS…';
-      if (statusEl) statusEl.textContent = 'Menghubungi HRMS untuk bulan Januari s/d November…';
-      try {
-        const res = await callHrmsCloudRelayEndpoint({
-          proxyPath: 'api/hrms/pull-attendance',
-          action: 'pull_attendance',
-          webAppUrl,
-          payload: {
-            action: 'hrms_sync_pull_attendance',
-            ...(email ? { email } : {}),
-            ...(password ? { password } : {}),
-            year: yearVal,
-            months: ABSENSI_MONTHS_JAN_TO_NOV
-          },
-          supabaseClient: ctx?.supabase || null,
-          supabaseUrl: SUPABASE_URL,
-          supabaseAnonKey: SUPABASE_PUBLISHABLE_KEY,
-          isSupabaseConfigured,
-          baseHref: new URL('../../../', import.meta.url).href
-        });
-        const rawRows = Array.isArray(res?.rows) ? res.rows : [];
-        const saved = await saveMonthlyAttendanceRecaps(ctx, normalizeMonthlyRecapList(rawRows, { year: Number(yearVal) || 2026 }));
-        absReportMemo.clear();
-        close();
-        showInlineBanner(host, `Berhasil menarik & menyimpan ${saved.length} baris rekap absensi HRMS (${yearVal} Jan–Nov).`, 'ok');
-        await paintStaffReportResults();
-      } catch (err) {
-        if (statusEl) {
-          statusEl.style.color = 'var(--danger, #b91c1c)';
-          statusEl.textContent = formatAppError(err, 'Gagal menarik rekap absensi HRMS.');
-        }
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Tarik & Simpan Jan–Nov';
-      }
-    });
-  };
-
   host.querySelector('#ops-srep-print-slot')?.addEventListener('click', async event => {
     if (!currentReportCtx) return;
     const {
@@ -2364,10 +2264,6 @@ export async function renderStaffReportsView(host, ctx) {
       buildHistoricalAbsensiTableHtml,
       buildMealPrintSheetHtml
     } = currentReportCtx;
-    if (event.target.closest('#ops-srep-pull-hrms-recap')) {
-      await openPullHrmsRecapModal();
-      return;
-    }
     const postHrmsBtn = event.target.closest('#ops-srep-post-hrms');
     if (postHrmsBtn) {
       if (postHrmsBtn.disabled) return;
