@@ -3305,7 +3305,8 @@ export const PORTAL_MENU_GROUPS = [
     id: 'general',
     label: 'General',
     items: [
-      { view: 'dashboard', label: 'Dashboard' }
+      { view: 'dashboard', label: 'Dashboard' },
+      { view: 'paPortal', label: 'Portal /PA (Penilaian Departemen)' }
     ]
   },
   {
@@ -3331,6 +3332,7 @@ export const PORTAL_MENU_GROUPS = [
       { view: 'attendanceUpload', label: 'Staff · Attendance Upload' },
       { view: 'attendanceStaffManagement', label: 'Staff · Attendance Management' },
       { view: 'attendanceStaffReports', label: 'Staff · Reports' },
+      { view: 'performanceAppraisal', label: 'Staff · Performance Appraisal' },
       { view: 'attendanceDriverSchedule', label: 'Drivers · Manual Schedule' },
       { view: 'attendanceDriverManagement', label: 'Drivers · Attendance Management' },
       { view: 'attendanceDriverReports', label: 'Drivers · Reports' }
@@ -3447,6 +3449,77 @@ export function isViewAllowedForProfile(view = '', profile = {}, permMap = {}) {
   const allowed = resolveAllowedViewsForProfile(profile, permMap);
   return allowed.has(canonical);
 }
+
+export function normalizeUserPaScopes(raw = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [rawKey, val] of Object.entries(raw)) {
+    const key = normalizeLoginIdentifier(rawKey);
+    if (!key || !val || typeof val !== 'object') continue;
+    const seen = new Set();
+    const departments = [];
+    for (const d of (Array.isArray(val.departments) ? val.departments : [])) {
+      const clean = String(d || '').trim().replace(/\s+/g, ' ').toUpperCase();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        departments.push(clean);
+      }
+    }
+    out[key] = {
+      enabled: val.enabled !== false,
+      allDepartments: Boolean(val.allDepartments),
+      paOnly: Boolean(val.paOnly),
+      departments
+    };
+  }
+  return out;
+}
+
+export function getStoredPaScopeForUser(user = {}, scopeMap = {}) {
+  const normalizedMap = normalizeUserPaScopes(scopeMap);
+  const candidateKeys = [
+    normalizeLoginIdentifier(user?.employee_nik || user?.employeeNik || ''),
+    normalizeLoginIdentifier(user?.username || ''),
+    normalizeLoginIdentifier(user?.userId || user?.id || '')
+  ].filter(Boolean);
+  for (const key of candidateKeys) {
+    if (Object.prototype.hasOwnProperty.call(normalizedMap, key)) {
+      return normalizedMap[key];
+    }
+  }
+  return null;
+}
+
+export function resolvePaScopeForProfile(profile = {}, permMap = {}, scopeMap = {}) {
+  if (isRootAdminAccount(profile)) {
+    return { allowed: true, allDepartments: true, paOnly: false, departments: [] };
+  }
+  const allowedViews = resolveAllowedViewsForProfile(profile, permMap);
+  const explicitScope = getStoredPaScopeForUser(profile, scopeMap);
+  const hasFullHrPa = allowedViews.has('performanceAppraisal');
+  const hasPaPortal = allowedViews.has('paPortal') || Boolean(explicitScope?.enabled);
+  const nonGeneralViews = [...allowedViews].filter(v => v !== 'paPortal' && v !== 'dashboard');
+  const paOnly = Boolean(explicitScope?.paOnly) || (hasPaPortal && nonGeneralViews.length === 0 && !allowedViews.has('dashboard'));
+
+  if (hasFullHrPa && (!explicitScope || explicitScope.allDepartments || !explicitScope.departments.length)) {
+    return { allowed: true, allDepartments: true, paOnly: false, departments: [] };
+  }
+  if (explicitScope) {
+    return {
+      allowed: hasPaPortal || hasFullHrPa,
+      allDepartments: Boolean(explicitScope.allDepartments) || explicitScope.departments.includes('*'),
+      paOnly,
+      departments: explicitScope.departments
+    };
+  }
+  return {
+    allowed: hasPaPortal || hasFullHrPa,
+    allDepartments: hasFullHrPa,
+    paOnly,
+    departments: []
+  };
+}
+
 
 
 

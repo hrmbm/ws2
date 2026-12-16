@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildPaWorkbookBuffer } from './scripts/pa-xlsx-exporter.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -120,6 +121,10 @@ function resolveCacheControl(req) {
     reqPath.startsWith('/form/') ||
     reqPath === '/disc' ||
     reqPath.startsWith('/disc/') ||
+    reqPath === '/pa' ||
+    reqPath === '/PA' ||
+    reqPath.startsWith('/pa/') ||
+    reqPath.startsWith('/PA/') ||
     reqPath === '/reholz' ||
     reqPath.startsWith('/reholz/')
   ) {
@@ -147,6 +152,7 @@ function collectVersionedFilePaths() {
     path.join(__dirname, '404.html'),
     path.join(__dirname, 'sw.js'),
     path.join(__dirname, 'manifest.webmanifest'),
+    path.join(__dirname, 'pa', 'index.html'),
     path.join(__dirname, 'apply', 'index.html'),
     path.join(__dirname, 'form', 'index.html'),
     path.join(__dirname, 'disc', 'index.html'),
@@ -316,6 +322,7 @@ export function createAssetCache() {
       path.join(__dirname, '404.html'),
       path.join(__dirname, 'sw.js'),
       path.join(__dirname, 'manifest.webmanifest'),
+      path.join(__dirname, 'pa', 'index.html'),
       path.join(__dirname, 'apply', 'index.html'),
       path.join(__dirname, 'form', 'index.html'),
       path.join(__dirname, 'disc', 'index.html'),
@@ -964,6 +971,88 @@ export async function postEmployeesViaGasRpc(webAppUrl, email, password, items =
   }
 }
 
+export async function pullAttendanceRecapViaGasRpc(
+  webAppUrl,
+  email,
+  password,
+  {
+    year = '2026',
+    months = ['JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI', 'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER']
+  } = {},
+  { rpcFn = invokeHrmsGasRpc } = {}
+) {
+  const loginRes = await rpcFn(webAppUrl, 'login', [email, password, { source: 'HRGA_WORKSPACE_SYNC' }]);
+  if (!loginRes.ok) {
+    return {
+      ok: false,
+      status: loginRes.status || 401,
+      code: loginRes.code || 'HRMS_AUTH_FAILED',
+      error: loginRes.error || 'Login ke HRMS gagal.'
+    };
+  }
+  const loginData = loginRes.result;
+  if (!loginData || !loginData.success || !loginData.token) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'HRMS_AUTH_FAILED',
+      error: loginData?.message || 'Email atau password HRMS salah.'
+    };
+  }
+  const token = loginData.token;
+  const targetYear = String(year || '2026').trim();
+  const cleanMonths = (Array.isArray(months) && months.length ? months : ['JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI', 'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER'])
+    .map(m => String(m || '').trim().toUpperCase())
+    .filter(Boolean);
+
+  try {
+    const allRows = [];
+    const byMonth = {};
+    for (const bulan of cleanMonths) {
+      const attRes = await rpcFn(webAppUrl, 'getAbsensi', [token, { bulan, tahun: targetYear }, null]);
+      if (!attRes.ok) {
+        return {
+          ok: false,
+          status: attRes.status || 502,
+          code: attRes.code || 'HRMS_ATTENDANCE_PULL_FAILED',
+          error: attRes.error || `Gagal membaca rekap absensi ${bulan} ${targetYear} dari HRMS.`
+        };
+      }
+      const payload = attRes.result;
+      const rows = Array.isArray(payload)
+        ? payload
+        : (Array.isArray(payload?.data)
+          ? payload.data
+          : (Array.isArray(payload?.rows) ? payload.rows : []));
+      byMonth[bulan] = rows.length;
+      for (const row of rows) {
+        if (row && typeof row === 'object') {
+          allRows.push({
+            ...row,
+            BULAN: row.BULAN ?? row.bulan ?? bulan,
+            TAHUN: row.TAHUN ?? row.tahun ?? targetYear
+          });
+        }
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        ok: true,
+        mode: 'gas_rpc_pull_attendance',
+        year: Number(targetYear) || 2026,
+        months: cleanMonths,
+        byMonth,
+        rows: allRows,
+        pulledAt: new Date().toISOString()
+      }
+    };
+  } finally {
+    await rpcFn(webAppUrl, 'logout', [token]).catch(() => {});
+  }
+}
+
 export function createApp({ warmOnStart = true } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -1005,6 +1094,10 @@ export function createApp({ warmOnStart = true } = {}) {
   app.get(['/apply/reholz', '/apply/reholz/'], (req, res) => redirectWithQuery(req, res, '/reholz/apply/'));
   app.get(['/form/reholz', '/form/reholz/'], (req, res) => redirectWithQuery(req, res, '/reholz/form/'));
   app.get(['/disc/reholz', '/disc/reholz/'], (req, res) => redirectWithQuery(req, res, '/reholz/disc/'));
+  app.get(['/pa', '/pa/', '/PA', '/PA/'], (req, res, next) => {
+    if (req.path === '/pa/') return next();
+    return redirectWithQuery(req, res, '/pa/');
+  });
   app.get(['/reholz/apply', '/reholz/form', '/reholz/disc'], (req, res, next) => {
     if (!req.path.endsWith('/')) return redirectWithQuery(req, res, `${req.path}/`);
     return next();
@@ -1306,6 +1399,109 @@ export function createApp({ warmOnStart = true } = {}) {
           ? 'Koneksi ke Google Apps Script HRMS timeout. Coba lagi.'
           : (err?.message || 'Gagal mengirim Annual Leave ke HRMS.')
       });
+    }
+  });
+
+  app.post('/api/hrms/pull-attendance', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const webAppUrl = validateHrmsUrl(body.webAppUrl);
+    const email = String(body.email || process.env.HRMS_EMAIL || '').trim();
+    const password = String(body.password || process.env.HRMS_PASSWORD || '');
+    const year = String(body.year || body.tahun || '2026').trim();
+    const months = Array.isArray(body.months) && body.months.length
+      ? body.months
+      : (body.bulan ? [String(body.bulan)] : undefined);
+
+    if (!webAppUrl) {
+      return res.status(400).json({ ok: false, error: 'URL Web App Google Apps Script HRMS tidak valid.' });
+    }
+    if (!email || !password) {
+      return res.status(400).json({ ok: false, error: 'Email dan password HRMS wajib diisi (atau set HRMS_EMAIL & HRMS_PASSWORD di environment server).' });
+    }
+
+    try {
+      const rpcRes = await pullAttendanceRecapViaGasRpc(webAppUrl, email, password, { year, months });
+      if (rpcRes.ok) {
+        return res.json(rpcRes.data);
+      }
+      if (rpcRes.code === 'HRMS_AUTH_FAILED' || rpcRes.status === 401) {
+        return res.status(401).json({ ok: false, code: rpcRes.code, error: rpcRes.error });
+      }
+      return res.status(rpcRes.status || 502).json({
+        ok: false,
+        code: rpcRes.code || 'HRMS_ATTENDANCE_PULL_FAILED',
+        error: rpcRes.error || 'Gagal menarik rekap absensi bulanan dari HRMS.'
+      });
+    } catch (err) {
+      return res.status(502).json({
+        ok: false,
+        code: 'HRMS_NETWORK_ERROR',
+        error: err?.name === 'TimeoutError'
+          ? 'Koneksi ke Google Apps Script HRMS timeout. Coba lagi.'
+          : (err?.message || 'Gagal menghubungi server HRMS.')
+      });
+    }
+  });
+
+  app.use('/api/pa', express.json({ limit: '8mb' }));
+  app.post('/api/pa/export-xlsx', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authHeader = String(req.headers.authorization || '').trim();
+    const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (!bearerToken) {
+      return res.status(401).json({ ok: false, error: 'Sesi login diperlukan untuk mengekspor file Excel PA.' });
+    }
+
+    try {
+      const cfgPath = path.join(__dirname, 'assets', 'js', 'config.js');
+      const cfgText = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, 'utf8') : '';
+      const urlMatch = cfgText.match(/SUPABASE_URL\s*=\s*'([^']+)'/);
+      const keyMatch = cfgText.match(/SUPABASE_PUBLISHABLE_KEY\s*=\s*'([^']+)'/);
+      const supabaseUrl = process.env.SUPABASE_URL || urlMatch?.[1] || '';
+      const supabaseKey = process.env.SUPABASE_PUBLISHABLE_KEY || keyMatch?.[1] || '';
+      if (!supabaseUrl || !supabaseKey) {
+        return res.status(500).json({ ok: false, error: 'Konfigurasi Supabase belum tersedia di server.' });
+      }
+      const userRes = await fetch(`${supabaseUrl.replace(/\/$/, '')}/auth/v1/user`, {
+        method: 'GET',
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${bearerToken}`
+        },
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!userRes.ok) {
+        return res.status(401).json({ ok: false, error: 'Token sesi tidak valid atau sudah kedaluwarsa.' });
+      }
+      const user = await userRes.json().catch(() => null);
+      if (!user?.id || user?.is_anonymous === true) {
+        return res.status(403).json({ ok: false, error: 'Akun tidak memiliki izin ekspor PA.' });
+      }
+    } catch {
+      return res.status(502).json({ ok: false, error: 'Gagal memverifikasi sesi login.' });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const records = Array.isArray(body.records)
+      ? body.records
+      : (body.record && typeof body.record === 'object' ? [body.record] : []);
+    if (!records.length) {
+      return res.status(400).json({ ok: false, error: 'Data Performance Appraisal kosong.' });
+    }
+
+    try {
+      const xlsxBuffer = buildPaWorkbookBuffer(records, { rootDir: __dirname });
+      const rawName = String(body.fileName || (records.length === 1
+        ? `PA_${records[0].appraisal_year || 2026}_${records[0].employee_no || ''}_${records[0].employee_name || 'Karyawan'}.xlsx`
+        : `PA_Batch_${records[0].appraisal_year || 2026}_${records.length}_Karyawan.xlsx`));
+      const safeFileName = rawName.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'Performance_Appraisal.xlsx';
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+      res.setHeader('Content-Length', String(xlsxBuffer.length));
+      return res.status(200).end(xlsxBuffer);
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || 'Gagal menyusun file Master Form PA.' });
     }
   });
 

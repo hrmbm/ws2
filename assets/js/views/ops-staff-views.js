@@ -47,8 +47,14 @@ import {
   buildHrmsAttendanceRecapPostPayload,
   normalizeHrmsConnectorConfig,
   hasCompleteHrmsConnectorConfig,
-  callHrmsCloudRelayEndpoint
+  callHrmsCloudRelayEndpoint,
+  ABSENSI_MONTHS_JAN_TO_NOV,
+  HRMS_DEFAULT_WEB_APP_URL
 } from '../hrms-sync-logic.js?v=20261124-hrga-workspace-22';
+import {
+  PA_MONTH_NAMES_DISPLAY,
+  normalizeMonthlyRecapList
+} from '../pa-logic.js?v=20261124-hrga-workspace-22';
 import {
   loadOpsState,
   isOpsDomainLoaded,
@@ -60,6 +66,8 @@ import {
   invalidateStaffReportAndMealCaches,
   syncOpsStateCache,
   saveDemoOpsState,
+  loadMonthlyAttendanceRecaps,
+  saveMonthlyAttendanceRecaps,
   getAllKnownEmployees,
   getStaffEmployeesList,
   STAFF_CODE_CLASS_MAP,
@@ -1323,8 +1331,76 @@ export async function renderStaffReportsView(host, ctx) {
 
     const absWin = getStaffPayrollPeriodWindow(periodKey, state.settings);
     const mealWin = getWeeklyMealPeriodWindow(mealAnchor, state.settings);
+    const [repYearNum, repMonthNum] = periodKey.split('-').map(n => Number(n));
+    const isHistoricalMonthlyMode = Boolean(
+      activeCard === 'absensi' &&
+      Number.isFinite(repYearNum) &&
+      Number.isFinite(repMonthNum) &&
+      ((repYearNum < 2026) || (repYearNum === 2026 && repMonthNum >= 1 && repMonthNum <= 11))
+    );
+
+    const loadHistoricalMonthlyAbsensi = async () => {
+      const memoKey = `HIST|${periodKey}|${entityFilter}|${query}`;
+      if (absReportMemo.has(memoKey)) return absReportMemo.get(memoKey);
+
+      const allRecaps = await loadMonthlyAttendanceRecaps(ctx, { year: repYearNum });
+      const empByNik = new Map(
+        getAllKnownEmployees(ctx).map(e => [compactNik(e?.employee_no || ''), e])
+      );
+      const monthRecaps = allRecaps
+        .filter(r => Number(r.month) === repMonthNum)
+        .map(r => {
+          const emp = empByNik.get(compactNik(r.norm_nik || r.employee_no || '')) || null;
+          return {
+            ...r,
+            employee_name: emp?.full_name || r.employee_name || r.employee_no,
+            department: emp?.department || r.department || '-',
+            company_entity: emp?.company_entity || r.company_entity || 'MITRA'
+          };
+        })
+        .filter(r => {
+          if (entityFilter && entityFilter !== 'ALL' && r.company_entity !== entityFilter) return false;
+          if (query) {
+            return (
+              String(r.employee_name || '').toLowerCase().includes(query) ||
+              String(r.employee_no || '').toLowerCase().includes(query) ||
+              String(r.department || '').toLowerCase().includes(query)
+            );
+          }
+          return true;
+        })
+        .sort((a, b) => String(a.employee_name || '').localeCompare(String(b.employee_name || ''), 'id'));
+
+      const recapCodes = ['S', 'I', 'A', 'T', 'PA', 'CT', 'PC', 'L', 'DS'];
+      const totals = {
+        S: monthRecaps.reduce((s, r) => s + Number(r.s_days || 0), 0),
+        I: monthRecaps.reduce((s, r) => s + Number(r.i_days || 0), 0),
+        A: monthRecaps.reduce((s, r) => s + Number(r.a_days || 0), 0),
+        T: monthRecaps.reduce((s, r) => s + Number(r.t_days || 0), 0),
+        PA: monthRecaps.reduce((s, r) => s + Number(r.pa_days || 0), 0),
+        CT: monthRecaps.reduce((s, r) => s + Number(r.ct_days || 0), 0),
+        PC: monthRecaps.reduce((s, r) => s + Number(r.pc_days || 0), 0),
+        L: monthRecaps.reduce((s, r) => s + Number(r.l_days || 0), 0),
+        DS: monthRecaps.reduce((s, r) => s + Number(r.ds_days || 0), 0)
+      };
+
+      const val = {
+        isHistoricalMonthly: true,
+        monthLabel: `${PA_MONTH_NAMES_DISPLAY[repMonthNum - 1] || repMonthNum} ${repYearNum}`,
+        recapCodes,
+        monthlyRows: monthRecaps,
+        monthlyTotals: totals,
+        computed: null,
+        absTotals: totals
+      };
+      absReportMemo.set(memoKey, val);
+      return val;
+    };
 
     const loadBackendAbsensi = async () => {
+      if (isHistoricalMonthlyMode) {
+        return loadHistoricalMonthlyAbsensi();
+      }
       const memoKey = `${periodKey}|${entityFilter}|${query}`;
       if (absReportMemo.has(memoKey)) return absReportMemo.get(memoKey);
 
@@ -1813,9 +1889,82 @@ export async function renderStaffReportsView(host, ctx) {
       `;
     };
 
+    const isHistoricalView = Boolean(absCtx?.isHistoricalMonthly);
+    const buildHistoricalAbsensiTableHtml = ({ forPrint = false } = {}) => {
+      const hCtx = absCtx || {};
+      const rows = hCtx.monthlyRows || [];
+      const totals = hCtx.monthlyTotals || {};
+      const cls = forPrint ? 'stf-print-table' : 'stf-matrix-table';
+      const emptyMsg = rows.length
+        ? ''
+        : `<tr><td colspan="14" class="empty">Belum ada data rekap HRMS untuk bulan ${esc(hCtx.monthLabel || periodKey)}. Klik <b>Tarik Rekap Jan–Nov HRMS</b> untuk menarik data dari HRMS.</td></tr>`;
+      return `
+        <table class="${cls}" data-no-filter="true">
+          <thead>
+            <tr>
+              <th>No</th>
+              <th class="l">Nama</th>
+              <th>NIK</th>
+              <th class="l">Departemen</th>
+              <th class="num stf-tot-th">S</th>
+              <th class="num stf-tot-th">I</th>
+              <th class="num stf-tot-th">A</th>
+              <th class="num stf-tot-th">T</th>
+              <th class="num stf-tot-th">PA</th>
+              <th class="num stf-tot-th">CT</th>
+              <th class="num stf-tot-th">PC</th>
+              <th class="num stf-tot-th">L</th>
+              <th class="num stf-tot-th">DS</th>
+              <th class="l">Keterangan</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.length ? rows.map((r, idx) => `
+              <tr>
+                <td>${idx + 1}</td>
+                <td class="l"><b>${esc(r.employee_name)}</b></td>
+                <td class="nowrap"><code>${esc(r.employee_no)}</code></td>
+                <td class="l">${esc(r.department || '-')}</td>
+                <td class="num stf-tot-td">${r.s_days || 0}</td>
+                <td class="num stf-tot-td">${r.i_days || 0}</td>
+                <td class="num stf-tot-td">${r.a_days || 0}</td>
+                <td class="num stf-tot-td">${r.t_days || 0}</td>
+                <td class="num stf-tot-td">${r.pa_days || 0}</td>
+                <td class="num stf-tot-td">${r.ct_days || 0}</td>
+                <td class="num stf-tot-td">${r.pc_days || 0}</td>
+                <td class="num stf-tot-td">${r.l_days || 0}</td>
+                <td class="num stf-tot-td">${r.ds_days || 0}</td>
+                <td class="l">${esc(r.keterangan || '-')}</td>
+              </tr>
+            `).join('') : emptyMsg}
+          </tbody>
+          ${rows.length ? `
+            <tfoot>
+              <tr>
+                <th colspan="4" class="l">TOTAL (${rows.length} karyawan)</th>
+                <th class="num">${totals.S || 0}</th>
+                <th class="num">${totals.I || 0}</th>
+                <th class="num">${totals.A || 0}</th>
+                <th class="num">${totals.T || 0}</th>
+                <th class="num">${totals.PA || 0}</th>
+                <th class="num">${totals.CT || 0}</th>
+                <th class="num">${totals.PC || 0}</th>
+                <th class="num">${totals.L || 0}</th>
+                <th class="num">${totals.DS || 0}</th>
+                <th></th>
+              </tr>
+            </tfoot>
+          ` : ''}
+        </table>
+      `;
+    };
+
     currentReportCtx = {
       activeCard,
       periodKey,
+      isHistoricalMonthly: isHistoricalView,
+      historicalMonthLabel: absCtx?.monthLabel || periodKey,
+      monthlyRows: absCtx?.monthlyRows || [],
       totalCols,
       computed,
       mealRep,
@@ -1824,6 +1973,7 @@ export async function renderStaffReportsView(host, ctx) {
       getComputedAbsensi,
       getComputedMeal,
       buildAbsensiTableHtml,
+      buildHistoricalAbsensiTableHtml,
       buildMealPrintSheetHtml
     };
 
@@ -1831,7 +1981,11 @@ export async function renderStaffReportsView(host, ctx) {
       btn.classList.toggle('is-active', btn.dataset.staffCard === activeCard);
     });
     const absMeta = host.querySelector('#ops-srep-meta-abs');
-    if (absMeta) absMeta.textContent = `Periode ${formatDmyDash(absWin.startDate)} s/d ${formatDmyDash(absWin.endDate)}`;
+    if (absMeta) {
+      absMeta.textContent = isHistoricalView
+        ? `Rekap Bulanan HRMS · ${absCtx?.monthLabel || periodKey}`
+        : `Periode ${formatDmyDash(absWin.startDate)} s/d ${formatDmyDash(absWin.endDate)}`;
+    }
     const mealMeta = host.querySelector('#ops-srep-meta-meal');
     if (mealMeta) {
       mealMeta.textContent = mealWin.label;
@@ -1842,7 +1996,7 @@ export async function renderStaffReportsView(host, ctx) {
     const printSlot = host.querySelector('#ops-srep-print-slot');
     if (printSlot) {
       printSlot.innerHTML = activeCard === 'absensi'
-        ? `${canPostAtt ? '<button type="button" class="btn btn-secondary" id="ops-srep-post-hrms">Post ke HRMS</button>' : ''}<button type="button" class="btn btn-secondary" id="ops-srep-print">Cetak / PDF</button>`
+        ? `${`<button type="button" class="btn btn-secondary" id="ops-srep-pull-hrms-recap">Tarik Rekap Jan–Nov HRMS</button>`}${!isHistoricalView && canPostAtt ? '<button type="button" class="btn btn-secondary" id="ops-srep-post-hrms">Post ke HRMS</button>' : ''}<button type="button" class="btn btn-secondary" id="ops-srep-print">Cetak / PDF</button>`
         : `<button type="button" class="btn btn-secondary" id="ops-srep-print-dept">Print Per Departemen</button>
            <button type="button" class="btn btn-secondary" id="ops-srep-print-global">Print Global</button>`;
     }
@@ -1869,7 +2023,27 @@ export async function renderStaffReportsView(host, ctx) {
 
     const resultsHost = host.querySelector('#ops-srep-results');
     if (resultsHost) {
-      resultsHost.innerHTML = activeCard === 'absensi' ? `
+      resultsHost.innerHTML = activeCard === 'absensi' ? (isHistoricalView ? `
+        <div class="card ops-card">
+          <div class="drv-upah-toolbar">
+            <div>
+              <h3>1. Rekap Absensi Staff (HRMS) — ${esc(absCtx?.monthLabel || periodKey)}</h3>
+              <p class="ops-empty-hint" style="margin:6px 0 0">Periode Jan–Nov menampilkan rekap bulanan yang ditarik dari HRMS (S, I, A, T, PA, CT, PC, L, DS) tanpa rincian tap harian maupun CI. Pencatatan absensi harian detail dimulai pada 6 Desember ${repYearNum}.</p>
+              <div class="stf-legend-row">${legendHtml}</div>
+            </div>
+            <div class="ops-actions">
+              <div class="ops-period-stepper">
+                <button type="button" class="btn btn-sm btn-secondary" id="ops-srep-period-prev">&lt; Prev</button>
+                <input id="ops-srep-period" type="month" class="input" value="${esc(periodKey)}" aria-label="Pilih periode payroll absensi staff">
+                <button type="button" class="btn btn-sm btn-secondary" id="ops-srep-period-next">Next &gt;</button>
+              </div>
+            </div>
+          </div>
+          <div class="table-wrap stf-matrix-wrap">
+            ${buildHistoricalAbsensiTableHtml({ forPrint: false })}
+          </div>
+        </div>
+      ` : `
         <div class="card ops-card">
           <div class="drv-upah-toolbar">
             <div>
@@ -1888,7 +2062,7 @@ export async function renderStaffReportsView(host, ctx) {
             ${buildAbsensiTableHtml({ forPrint: false })}
           </div>
         </div>
-      ` : `
+      `) : `
         <div class="card ops-card">
           <div class="drv-upah-toolbar">
             <div>
@@ -1917,7 +2091,7 @@ export async function renderStaffReportsView(host, ctx) {
         ${deptCardsHtml}
       `;
 
-      if (activeCard === 'absensi') {
+      if (activeCard === 'absensi' && !isHistoricalView) {
         renderChunkedRows(
           resultsHost.querySelector('#ops-srep-abs-tbody'),
           computed.summaries,
@@ -1986,8 +2160,31 @@ export async function renderStaffReportsView(host, ctx) {
 
   host.querySelector('#ops-srep-xlsx')?.addEventListener('click', async () => {
     if (!currentReportCtx) return;
-    const { activeCard, periodKey, totalCols, computed, mealRep, groupedMeal } = currentReportCtx;
+    const { activeCard, periodKey, isHistoricalMonthly, historicalMonthLabel, monthlyRows, totalCols, computed, mealRep, groupedMeal } = currentReportCtx;
     if (activeCard === 'absensi') {
+      if (isHistoricalMonthly) {
+        const aoa = [
+          ['No', 'Nama', 'NIK', 'Departemen', 'S', 'I', 'A', 'T', 'PA', 'CT', 'PC', 'L', 'DS', 'Keterangan'],
+          ...(monthlyRows || []).map((r, i) => [
+            i + 1,
+            r.employee_name,
+            r.employee_no,
+            r.department || '-',
+            r.s_days || 0,
+            r.i_days || 0,
+            r.a_days || 0,
+            r.t_days || 0,
+            r.pa_days || 0,
+            r.ct_days || 0,
+            r.pc_days || 0,
+            r.l_days || 0,
+            r.ds_days || 0,
+            r.keterangan || ''
+          ])
+        ];
+        await exportSheetXlsx(`Rekap_Absensi_HRMS_${historicalMonthLabel.replace(/\s+/g, '_')}.xlsx`, 'Rekap HRMS', aoa);
+        return;
+      }
       const aoa = [
         ['Nama', 'NIK', ...computed.window.dayMeta.map(m => `${String(m.dayNum).padStart(2, '0')}/${String(m.monthNum).padStart(2, '0')}`), ...totalCols],
         ...computed.summaries.map(r => [
@@ -2059,9 +2256,118 @@ export async function renderStaffReportsView(host, ctx) {
     }
   });
 
+  const openPullHrmsRecapModal = async () => {
+    const rawCfg = (typeof ctx.getHrmsConfig === 'function' ? await Promise.resolve(ctx.getHrmsConfig()).catch(() => null) : null)
+      || state.hrmsConfig
+      || readStoredDemoHrmsConfig()
+      || {};
+    const cfg = normalizeHrmsConnectorConfig(rawCfg);
+    const defaultYear = String(host.dataset.staffRepPeriod || '2026-11').slice(0, 4) || '2026';
+
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-backdrop';
+    overlay.innerHTML = `
+      <section class="employee-modal-card" style="width:min(540px,96vw)" role="dialog" aria-modal="true" aria-labelledby="hrms-pull-modal-title">
+        <div class="employee-modal-head">
+          <div>
+            <small>HRMS CLOUD RELAY · REKAP BULANAN</small>
+            <h2 id="hrms-pull-modal-title">Tarik Rekap Absensi HRMS (Jan–Nov)</h2>
+          </div>
+          <button type="button" class="modal-close" data-close-pull-modal aria-label="Tutup">×</button>
+        </div>
+        <div style="display:grid;gap:12px">
+          <p class="ops-empty-hint" style="margin:0">Menarik rekap absensi bulanan historis (Januari–November) dari HRMS dan menyimpannya ke database untuk <b>Staff Reports</b> dan kalkulasi <b>Aspek 6 (Disiplin) Performance Appraisal</b>.</p>
+          <label>Tahun Data
+            <input type="number" id="hrms-pull-year" class="input" value="${esc(defaultYear)}" min="2020" max="2099">
+          </label>
+          <label>URL Web App Google Apps Script HRMS
+            <input type="url" id="hrms-pull-url" class="input" value="${esc(cfg.webAppUrl || HRMS_DEFAULT_WEB_APP_URL)}" placeholder="https://script.google.com/macros/s/.../exec">
+          </label>
+          <div class="employee-form-grid" style="padding:0">
+            <label>Email HRMS
+              <input type="email" id="hrms-pull-email" class="input" value="${esc(cfg.email || '')}" placeholder="kosongkan jika sudah diset di .env">
+            </label>
+            <label>Password HRMS
+              <input type="password" id="hrms-pull-pass" class="input" value="${esc(cfg.password || '')}" placeholder="kosongkan jika sudah diset di .env">
+            </label>
+          </div>
+          <div id="hrms-pull-status" class="ops-empty-hint" style="margin:0"></div>
+        </div>
+        <div class="employee-modal-actions">
+          <button type="button" class="btn btn-secondary" data-close-pull-modal>Batal</button>
+          <button type="button" class="btn btn-primary" id="hrms-pull-exec">Tarik &amp; Simpan Jan–Nov</button>
+        </div>
+      </section>
+    `;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.querySelectorAll('[data-close-pull-modal]').forEach(el => el.addEventListener('click', close));
+    overlay.addEventListener('click', ev => { if (ev.target === overlay) close(); });
+
+    overlay.querySelector('#hrms-pull-exec')?.addEventListener('click', async () => {
+      const btn = overlay.querySelector('#hrms-pull-exec');
+      const statusEl = overlay.querySelector('#hrms-pull-status');
+      const yearVal = String(overlay.querySelector('#hrms-pull-year')?.value || '2026').trim();
+      const webAppUrl = String(overlay.querySelector('#hrms-pull-url')?.value || cfg.webAppUrl || HRMS_DEFAULT_WEB_APP_URL).trim();
+      const email = String(overlay.querySelector('#hrms-pull-email')?.value || '').trim();
+      const password = String(overlay.querySelector('#hrms-pull-pass')?.value || '');
+
+      btn.disabled = true;
+      btn.textContent = 'Menarik dari HRMS…';
+      if (statusEl) statusEl.textContent = 'Menghubungi HRMS untuk bulan Januari s/d November…';
+      try {
+        const res = await callHrmsCloudRelayEndpoint({
+          proxyPath: 'api/hrms/pull-attendance',
+          action: 'pull_attendance',
+          webAppUrl,
+          payload: {
+            action: 'hrms_sync_pull_attendance',
+            ...(email ? { email } : {}),
+            ...(password ? { password } : {}),
+            year: yearVal,
+            months: ABSENSI_MONTHS_JAN_TO_NOV
+          },
+          supabaseClient: ctx?.supabase || null,
+          supabaseUrl: SUPABASE_URL,
+          supabaseAnonKey: SUPABASE_PUBLISHABLE_KEY,
+          isSupabaseConfigured,
+          baseHref: new URL('../../../', import.meta.url).href
+        });
+        const rawRows = Array.isArray(res?.rows) ? res.rows : [];
+        const saved = await saveMonthlyAttendanceRecaps(ctx, normalizeMonthlyRecapList(rawRows, { year: Number(yearVal) || 2026 }));
+        absReportMemo.clear();
+        close();
+        showInlineBanner(host, `Berhasil menarik & menyimpan ${saved.length} baris rekap absensi HRMS (${yearVal} Jan–Nov).`, 'ok');
+        await paintStaffReportResults();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.style.color = 'var(--danger, #b91c1c)';
+          statusEl.textContent = formatAppError(err, 'Gagal menarik rekap absensi HRMS.');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Tarik & Simpan Jan–Nov';
+      }
+    });
+  };
+
   host.querySelector('#ops-srep-print-slot')?.addEventListener('click', async event => {
     if (!currentReportCtx) return;
-    const { periodKey, computed, mealRep, visibleMealDepts, buildAbsensiTableHtml, buildMealPrintSheetHtml } = currentReportCtx;
+    const {
+      periodKey,
+      isHistoricalMonthly,
+      historicalMonthLabel,
+      computed,
+      mealRep,
+      visibleMealDepts,
+      buildAbsensiTableHtml,
+      buildHistoricalAbsensiTableHtml,
+      buildMealPrintSheetHtml
+    } = currentReportCtx;
+    if (event.target.closest('#ops-srep-pull-hrms-recap')) {
+      await openPullHrmsRecapModal();
+      return;
+    }
     const postHrmsBtn = event.target.closest('#ops-srep-post-hrms');
     if (postHrmsBtn) {
       if (postHrmsBtn.disabled) return;
@@ -2149,6 +2455,26 @@ export async function renderStaffReportsView(host, ctx) {
       const { openDomPrintPreview, renderTwoSignatoriesHtml } = await loadDriverReportsModule();
       const stfSig = state.settings.driver.signatories.staffReport || state.settings.driver.signatories.summary;
       const loc = state.settings.driver.reportLocationLabel || 'PASURUAN';
+      if (isHistoricalMonthly) {
+        const sheetHtml = `
+          <div class="stf-pdf-sheet pkwt-print-sheet">
+            <div class="drv-pdf-header">
+              <div>PT. MITRA BINAMANDIRI MAKMUR</div>
+              <div>REKAP ABSENSI BULANAN STAFF (HRMS)</div>
+              <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE</span>: ${esc(historicalMonthLabel)}</div>
+            </div>
+            ${buildHistoricalAbsensiTableHtml({ forPrint: true })}
+            <div class="stf-print-legend">${legendHtml}</div>
+            ${renderTwoSignatoriesHtml(stfSig, loc, historicalMonthLabel)}
+          </div>
+        `;
+        openDomPrintPreview({
+          title: `Rekap Absensi Staff HRMS — ${historicalMonthLabel}`,
+          pagesHtml: sheetHtml,
+          landscape: true
+        });
+        return;
+      }
       const sheetHtml = `
         <div class="stf-pdf-sheet pkwt-print-sheet">
           <div class="drv-pdf-header">

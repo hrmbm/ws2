@@ -73,7 +73,10 @@ import {
   normalizeUserMenuPermissions,
   getStoredViewsForUser,
   resolveAllowedViewsForProfile,
-  isViewAllowedForProfile
+  isViewAllowedForProfile,
+  normalizeUserPaScopes,
+  getStoredPaScopeForUser,
+  resolvePaScopeForProfile
 } from './workspace-logic.js?v=20261124-hrga-workspace-22';
 // Heavy modal builders are lazy-loaded via loadAdminModalsModule() when a modal opens.
 function bindSafeModalClose(modal, onClose, { closeOnBackdrop = false } = {}) {
@@ -406,6 +409,8 @@ const DEMO_DISMISSED_INVITED_KEY = 'hrga_dismissed_invited_v1';
 const STAGE1_GEOCODE_CACHE_KEY = 'hrga_stage1_geocode_cache_v1';
 const USER_MENU_PERMISSIONS_KEY = 'user_menu_permissions_v1';
 const DEMO_USER_MENU_PERMISSIONS_KEY = 'hrga_demo_user_menu_perms_v1';
+const USER_PA_SCOPES_KEY = 'user_pa_scopes_v1';
+const DEMO_USER_PA_SCOPES_KEY = 'hrga_demo_user_pa_scopes_v1';
 const DEMO_PORTAL_USERS_KEY = 'hrga_demo_portal_users_v1';
 const DEMO_STAGE1_SEED_IDS = new Set([
   'lead-demo-1', 'lead-demo-2', 'lead-demo-3', 'lead-demo-4',
@@ -414,6 +419,8 @@ const DEMO_STAGE1_SEED_IDS = new Set([
 const ROOT_ADMIN_VIEWS = new Set(['userManagement']);
 let userMenuPermissions = {};
 let userMenuPermissionsLoaded = false;
+let userPaScopes = {};
+let userPaScopesLoaded = false;
 let employeeSubTab = 'directory';
 let lastEmployeeDelta = null;
 let stage1ActiveCard = 'record';
@@ -463,6 +470,8 @@ const TITLES = {
   attendanceStaffHoliday: 'Conditional Holiday Schedule',
   attendanceStaffManagement: 'Staff Attendance Management',
   attendanceStaffReports: 'Staff Reports',
+  performanceAppraisal: 'Performance Appraisal',
+  paPortal: 'Portal /PA',
   attendanceDriverSchedule: 'Manual Driver Schedule',
   attendanceDriverManagement: 'Driver Attendance Management',
   attendanceDriverReports: 'Driver Reports',
@@ -897,6 +906,9 @@ function getRequiredSlicesForView(view = 'dashboard') {
   if (v === 'systemImport') return [...ALL_RECRUIT_SLICES];
   if (v === 'attendanceStaffManagement' || v === 'attendanceStaffReports') {
     return [];
+  }
+  if (v === 'performanceAppraisal') {
+    return ['employees'];
   }
   if (v.startsWith('attendance') || v.startsWith('stationery') || v === 'opsSettings' || v === 'vehicleReports') {
     return ['employees'];
@@ -8830,12 +8842,89 @@ async function persistUserMenuPermissions(nextMap = {}) {
   if (error) throw error;
 }
 
+async function loadUserPaScopes(force = false, { backgroundRefresh = false } = {}) {
+  if (userPaScopesLoaded && !force) return userPaScopes;
+  let storedLocal = {};
+  let hasStoredLocal = false;
+  try {
+    const raw = localStorage.getItem(DEMO_USER_PA_SCOPES_KEY);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        storedLocal = normalizeUserPaScopes(parsed);
+        hasStoredLocal = true;
+      }
+    }
+  } catch {}
+
+  if (isDemoMode || !supabase) {
+    userPaScopes = storedLocal;
+    userPaScopesLoaded = true;
+    return userPaScopes;
+  }
+
+  const refreshFromServer = async () => {
+    const { data, error } = await supabase
+      .from('portal_settings')
+      .select('value')
+      .eq('key', USER_PA_SCOPES_KEY)
+      .maybeSingle();
+    if (!error && data?.value && typeof data.value === 'object') {
+      const normalized = normalizeUserPaScopes(data.value);
+      const changed = JSON.stringify(normalized) !== JSON.stringify(userPaScopes);
+      userPaScopes = normalized;
+      try {
+        localStorage.setItem(DEMO_USER_PA_SCOPES_KEY, JSON.stringify(userPaScopes));
+      } catch {}
+      return changed;
+    }
+    return false;
+  };
+
+  if (!force && hasStoredLocal && backgroundRefresh) {
+    userPaScopes = storedLocal;
+    userPaScopesLoaded = true;
+    void refreshFromServer()
+      .then(changed => {
+        if (changed && currentAdminProfile) applyAdminProfileUi(currentAdminProfile);
+      })
+      .catch(() => {});
+    return userPaScopes;
+  }
+
+  try {
+    const updated = await refreshFromServer();
+    if (!updated && !Object.keys(userPaScopes).length) {
+      userPaScopes = storedLocal;
+    }
+  } catch {
+    userPaScopes = storedLocal;
+  }
+  userPaScopesLoaded = true;
+  return userPaScopes;
+}
+
+async function persistUserPaScopes(nextMap = {}) {
+  const clean = normalizeUserPaScopes(nextMap);
+  userPaScopes = clean;
+  userPaScopesLoaded = true;
+  try {
+    localStorage.setItem(DEMO_USER_PA_SCOPES_KEY, JSON.stringify(clean));
+  } catch {}
+  if (isDemoMode || !supabase) return;
+  const { error } = await savePortalSettingsBatch(supabase, {
+    key: USER_PA_SCOPES_KEY,
+    value: clean
+  });
+  if (error) throw error;
+}
+
 /* ============================================================================
  * USER MANAGEMENT (NIK, Employee Name, Role Superadmin, PIN + Menu Permissions)
  * ============================================================================ */
 async function renderUserManagement() {
   const canManageUsers = isRootAdminAccount(currentAdminProfile);
-  await loadUserMenuPermissions(true);
+  await Promise.all([loadUserMenuPermissions(true), loadUserPaScopes(true)]);
   let migrationMissing = false;
   let rows = [];
   if (isDemoMode || !supabase) {
@@ -8876,13 +8965,20 @@ async function renderUserManagement() {
 
   const formatMenuAccessCell = u => {
     if (isRootAdminAccount(u)) {
-      return '<span class="status-pill green">Full Access</span>';
+      return '<span class="status-pill green">Full Access</span><small class="table-subline">/PA: Semua Departemen</small>';
     }
     const stored = getStoredViewsForUser(u, userMenuPermissions);
+    const paScope = resolvePaScopeForProfile({ ...u, isRootAdmin: false }, userMenuPermissions, userPaScopes);
+    const paSummary = paScope.allowed
+      ? (paScope.allDepartments
+          ? '/PA: Semua Dept'
+          : (paScope.departments.length ? `/PA: ${paScope.departments.join(', ')}` : '/PA: Aktif (Belum pilih dept)'))
+      : '';
+    const paLine = paSummary ? `<small class="table-subline">${esc(paSummary)}${paScope.paOnly ? ' · Khusus /PA' : ''}</small>` : '';
     if (!Array.isArray(stored)) {
-      return `<span class="status-pill blue">Standar (${resolveAllowedViewsForProfile({ ...u, isRootAdmin: false }, userMenuPermissions).size}/${ALL_CONFIGURABLE_MENU_VIEWS.length})</span>`;
+      return `<span class="status-pill blue">Standar (${resolveAllowedViewsForProfile({ ...u, isRootAdmin: false }, userMenuPermissions).size}/${ALL_CONFIGURABLE_MENU_VIEWS.length})</span>${paLine}`;
     }
-    return `<span class="status-pill gold">${stored.length}/${ALL_CONFIGURABLE_MENU_VIEWS.length} menu</span>`;
+    return `<span class="status-pill gold">${stored.length}/${ALL_CONFIGURABLE_MENU_VIEWS.length} menu</span>${paLine}`;
   };
 
   const userRowHtml = u => `<tr>
@@ -8923,10 +9019,15 @@ async function renderUserManagement() {
   const saveUserWithPermissions = async (fields, targetUser = null) => {
     const permKey = getUserMenuPermissionKey(targetUser || { employee_nik: fields.nik, username: fields.nik });
     const nextPerms = { ...userMenuPermissions };
+    const nextPaScopes = { ...userPaScopes };
+    const altKey = normalizeLoginIdentifier(fields.nik);
     if (permKey && Array.isArray(fields.allowed_views) && !isRootAdminAccount(targetUser || { employee_nik: fields.nik })) {
       nextPerms[permKey] = fields.allowed_views;
-      const altKey = normalizeLoginIdentifier(fields.nik);
       if (altKey) nextPerms[altKey] = fields.allowed_views;
+    }
+    if (permKey && fields.pa_scope && !isRootAdminAccount(targetUser || { employee_nik: fields.nik })) {
+      nextPaScopes[permKey] = fields.pa_scope;
+      if (altKey) nextPaScopes[altKey] = fields.pa_scope;
     }
 
     if (isDemoMode || !supabase) {
@@ -8946,6 +9047,7 @@ async function renderUserManagement() {
       }
       writeLocalDemoUsers(list);
       await persistUserMenuPermissions(nextPerms);
+      await persistUserPaScopes(nextPaScopes);
       applyAdminProfileUi(currentAdminProfile);
       return;
     }
@@ -8958,6 +9060,7 @@ async function renderUserManagement() {
     });
     if (error) throw error;
     await persistUserMenuPermissions(nextPerms);
+    await persistUserPaScopes(nextPaScopes);
     applyAdminProfileUi(currentAdminProfile);
   };
 
@@ -9023,6 +9126,7 @@ async function renderUserManagement() {
           existing: user,
           employees,
           menuPermissionsMap: userMenuPermissions,
+          paScopesMap: userPaScopes,
           onSave: async fields => {
             try {
               await saveUserWithPermissions(fields, user);
@@ -9080,6 +9184,11 @@ async function renderUserManagement() {
             delete nextPerms[permKey];
             await persistUserMenuPermissions(nextPerms).catch(() => {});
           }
+          if (permKey && Object.prototype.hasOwnProperty.call(userPaScopes, permKey)) {
+            const nextPa = { ...userPaScopes };
+            delete nextPa[permKey];
+            await persistUserPaScopes(nextPa).catch(() => {});
+          }
           logWorkspaceActivity({
             module: 'users',
             action: 'delete_user',
@@ -9113,6 +9222,7 @@ async function renderUserManagement() {
         existing: null,
         employees,
         menuPermissionsMap: userMenuPermissions,
+        paScopesMap: userPaScopes,
         onSave: async fields => {
           if (migrationMissing) {
             throw new Error('Run SQL migration v2/v3 in Supabase SQL Editor first.');
@@ -9579,12 +9689,16 @@ function prewarmModuleForView(view) {
     void loadAdminSystemImportModule().catch(() => {});
   } else if (v === 'recruitmentSettings' || v === 'settings') {
     void loadAdminRecruitmentSettingsModule().catch(() => {});
-  } else if (v.startsWith('attendance') || v.startsWith('stationery') || v === 'opsSettings' || v === 'vehicleReports') {
+  } else if (v.startsWith('attendance') || v.startsWith('stationery') || v === 'opsSettings' || v === 'vehicleReports' || v === 'performanceAppraisal') {
     void loadOpsViewsModule().catch(() => {});
   }
 }
 
 async function loadView(view, forceRefresh = false) {
+  if (view === 'paPortal') {
+    window.location.assign('./pa/');
+    return;
+  }
   if (view === 'settings') {
     recruitActiveTab = 'form-fields';
     return loadView('recruitmentSettings', forceRefresh);
@@ -9624,7 +9738,7 @@ async function loadView(view, forceRefresh = false) {
     'dashboard', 'invited', 'stage1', 'stage2', 'stage3', 'interview', 'tracking',
     'employees', 'contracts', 'contractSettings', 'systemImport', 'print',
     'opsSettings', 'attendanceUpload', 'attendanceCalendar', 'attendanceStaffLeave', 'attendanceStaffHoliday',
-    'attendanceStaffManagement', 'attendanceStaffReports', 'attendanceDriverSchedule',
+    'attendanceStaffManagement', 'attendanceStaffReports', 'performanceAppraisal', 'attendanceDriverSchedule',
     'attendanceDriverManagement', 'attendanceDriverReports', 'stationeryInput',
     'stationeryStock', 'stationeryReports', 'stationeryMaterials', 'vehicleReports'
   ]);
@@ -9656,7 +9770,7 @@ async function loadView(view, forceRefresh = false) {
     if (v === 'opsSettings') return 'settings';
     return 'all';
   };
-  const needsOpsModule = view.startsWith('attendance') || view.startsWith('stationery') || view === 'opsSettings' || view === 'vehicleReports';
+  const needsOpsModule = view.startsWith('attendance') || view.startsWith('stationery') || view === 'opsSettings' || view === 'vehicleReports' || view === 'performanceAppraisal';
   const prewarmOpsPromise = needsOpsModule
     ? loadOpsViewsModule().then(mod => {
         if (!forceRefresh) void mod?.preloadOpsState?.(opsCtx, { domain: resolveOpsDomainForView(view), view });
@@ -9692,6 +9806,7 @@ async function loadView(view, forceRefresh = false) {
     else if (view === 'attendanceStaffHoliday') await (await loadOpsViewsModule()).renderStaffHolidayView(content, opsCtx);
     else if (view === 'attendanceStaffManagement') await (await loadOpsViewsModule()).renderStaffManagementView(content, opsCtx);
     else if (view === 'attendanceStaffReports') await (await loadOpsViewsModule()).renderStaffReportsView(content, opsCtx);
+    else if (view === 'performanceAppraisal') await (await loadOpsViewsModule()).renderStaffPerformanceAppraisalView(content, opsCtx);
     else if (view === 'attendanceDriverSchedule') await (await loadOpsViewsModule()).renderDriverScheduleView(content, opsCtx);
     else if (view === 'attendanceDriverManagement') await (await loadOpsViewsModule()).renderDriverManagementView(content, opsCtx);
     else if (view === 'attendanceDriverReports') await (await loadOpsViewsModule()).renderDriverReportsView(content, opsCtx);
@@ -9735,6 +9850,11 @@ function applyAdminProfileUi(profile) {
   if (roleEl) roleEl.textContent = profile.isRootAdmin ? 'Root Admin' : (profile.role || 'Superadmin');
 
   const allowedSet = resolveAllowedViewsForProfile(profile, userMenuPermissions);
+  const paScope = resolvePaScopeForProfile(profile, userMenuPermissions, userPaScopes);
+  const paPortalLink = $('#topbar-pa-portal-link');
+  if (paPortalLink) {
+    paPortalLink.classList.toggle('hidden', !paScope.allowed);
+  }
   if (sidebarEl) {
     sidebarEl.querySelectorAll('#admin-nav [data-view]').forEach(btn => {
       const viewName = btn.dataset.view;
@@ -9807,10 +9927,12 @@ async function resolveAdminProfileFromServer(session) {
 
 function verifyAdminAccessInBackground(session) {
   const prevPermsSig = JSON.stringify(userMenuPermissions || {});
+  const prevPaSig = JSON.stringify(userPaScopes || {});
   Promise.all([
     supabase.rpc('is_portal_admin'),
     resolveAdminProfileFromServer(session),
-    loadUserMenuPermissions(true).catch(() => null)
+    loadUserMenuPermissions(true).catch(() => null),
+    loadUserPaScopes(true).catch(() => null)
   ]).then(async ([adminCheck, freshProfile]) => {
     if (adminCheck?.error || !adminCheck?.data) {
       await supabase.auth.signOut().catch(() => {});
@@ -9823,7 +9945,8 @@ function verifyAdminAccessInBackground(session) {
     writeCachedSessionProfile(freshProfile);
     const changed = JSON.stringify(freshProfile) !== JSON.stringify(currentAdminProfile);
     const permsChanged = JSON.stringify(userMenuPermissions || {}) !== prevPermsSig;
-    if (changed || permsChanged) {
+    const paChanged = JSON.stringify(userPaScopes || {}) !== prevPaSig;
+    if (changed || permsChanged || paChanged) {
       applyAdminProfileUi(freshProfile);
     }
     if (changed && activeView === 'userManagement') {
@@ -9839,7 +9962,15 @@ async function openAdmin(session, { fromSessionRestore = false } = {}) {
     activeView = initialRouteView || 'dashboard';
     prewarmModuleForView(activeView);
     void loadHrmsConnectorConfig().catch(() => {});
-    await loadUserMenuPermissions(false, { backgroundRefresh: true }).catch(() => {});
+    await Promise.all([
+      loadUserMenuPermissions(false, { backgroundRefresh: true }).catch(() => {}),
+      loadUserPaScopes(false, { backgroundRefresh: true }).catch(() => {})
+    ]);
+    const restoredPaScope = resolvePaScopeForProfile(cachedProfile, userMenuPermissions, userPaScopes);
+    if (!cachedProfile.isRootAdmin && restoredPaScope.paOnly && activeView === 'dashboard') {
+      window.location.replace('./pa/');
+      return;
+    }
     applyAdminProfileUi(cachedProfile);
     loginView.classList.add('hidden');
     shell.classList.remove('hidden');
@@ -9859,6 +9990,7 @@ async function openAdmin(session, { fromSessionRestore = false } = {}) {
     supabase.rpc('is_portal_admin'),
     resolveAdminProfileFromServer(session),
     loadUserMenuPermissions(true).catch(() => {}),
+    loadUserPaScopes(true).catch(() => {}),
     loadHrmsConnectorConfig().catch(() => {}),
     prewarmDashboard
   ]);
@@ -9875,6 +10007,11 @@ async function openAdmin(session, { fromSessionRestore = false } = {}) {
     throw new Error('Signed in, but HR workspace privileges are not active for this account.');
   }
   writeCachedSessionProfile(profile);
+  const paScope = resolvePaScopeForProfile(profile, userMenuPermissions, userPaScopes);
+  if (!profile.isRootAdmin && paScope.paOnly && targetView === 'dashboard') {
+    window.location.replace('./pa/');
+    return;
+  }
   applyAdminProfileUi(profile);
   loginView.classList.add('hidden');
   shell.classList.remove('hidden');
@@ -10153,7 +10290,10 @@ async function init() {
     activeView = resolveInitialViewFromLocation();
     prewarmModuleForView(activeView);
     void loadHrmsConnectorConfig().catch(() => {});
-    await loadUserMenuPermissions(true).catch(() => {});
+    await Promise.all([
+      loadUserMenuPermissions(true).catch(() => {}),
+      loadUserPaScopes(true).catch(() => {})
+    ]);
     const demoNonRoot = (() => {
       try { return new URLSearchParams(location.search).get('nonroot') === '1'; }
       catch { return false; }

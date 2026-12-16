@@ -22,6 +22,8 @@ const ABSENSI_MONTHS_UPPER = [
   'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'
 ];
 
+export const ABSENSI_MONTHS_JAN_TO_NOV = ABSENSI_MONTHS_UPPER.slice(0, 11);
+
 const CUTI_MONTHS_TITLE = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
@@ -909,11 +911,13 @@ export async function callHrmsCloudRelayEndpoint({
   const resolvedAction = action || (
     pathLower.includes('post-attendance')
       ? 'post_attendance'
-      : (pathLower.includes('post-leave')
-        ? 'post_leave'
-        : (pathLower.includes('post')
-          ? 'post'
-          : (pathLower.includes('pull-leave') ? 'pull_leave' : 'pull')))
+      : (pathLower.includes('pull-attendance')
+        ? 'pull_attendance'
+        : (pathLower.includes('post-leave')
+          ? 'post_leave'
+          : (pathLower.includes('post')
+            ? 'post'
+            : (pathLower.includes('pull-leave') ? 'pull_leave' : 'pull'))))
   );
 
   if (!isStaticPagesHost && proxyPath) {

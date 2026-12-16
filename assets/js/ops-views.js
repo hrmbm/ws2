@@ -18,12 +18,14 @@ let _staffMod = null;
 let _drvMod = null;
 let _stkMod = null;
 let _setMod = null;
+let _paMod = null;
 
 const loadAttMod = () => (_attMod ??= import('./views/ops-att-views.js?v=20261124-hrga-workspace-22'));
 const loadStaffMod = () => (_staffMod ??= import('./views/ops-staff-views.js?v=20261124-hrga-workspace-22'));
 const loadDrvMod = () => (_drvMod ??= import('./views/ops-driver-views.js?v=20261124-hrga-workspace-22'));
 const loadStkMod = () => (_stkMod ??= import('./views/ops-stationery-views.js?v=20261124-hrga-workspace-22'));
 const loadSetMod = () => (_setMod ??= import('./views/ops-settings-views.js?v=20261124-hrga-workspace-22'));
+const loadPaMod = () => (_paMod ??= import('./views/ops-pa-views.js?v=20261124-hrga-workspace-22'));
 
 export async function submitAttendanceBatch(opts) {
   return (await loadAttMod()).submitAttendanceBatch(opts);
@@ -59,6 +61,10 @@ export async function renderStaffManagementView(host, ctx) {
 
 export async function renderStaffReportsView(host, ctx) {
   return (await loadStaffMod()).renderStaffReportsView(host, ctx);
+}
+
+export async function renderStaffPerformanceAppraisalView(host, ctx) {
+  return (await loadPaMod()).renderStaffPerformanceAppraisalView(host, ctx);
 }
 
 export async function renderDriverScheduleView(host, ctx) {

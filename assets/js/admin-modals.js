@@ -28,8 +28,10 @@ import {
   ALL_CONFIGURABLE_MENU_VIEWS,
   STANDARD_DEFAULT_MENU_VIEWS,
   isRootAdminAccount,
-  getStoredViewsForUser
+  getStoredViewsForUser,
+  getStoredPaScopeForUser
 } from './workspace-logic.js?v=20261124-hrga-workspace-22';
+import { DEFAULT_CANONICAL_SLOCS } from './ops-settings-logic.js?v=20261124-hrga-workspace-22';
 import {
   DEFAULT_CONTRACT_SETTINGS,
   normalizeSalaryTier,
@@ -1654,7 +1656,7 @@ export function openEmployeeUploadModal({ onImport, onDownloadTemplate }) {
   modal.classList.remove('hidden');
 }
 
-export function openUserModal({ existing = null, employees = [], menuPermissionsMap = {}, onSave }) {
+export function openUserModal({ existing = null, employees = [], menuPermissionsMap = {}, paScopesMap = {}, onSave }) {
   let modal = $('#user-modal');
   if (!modal) {
     modal = document.createElement('div');
@@ -1708,6 +1710,32 @@ export function openUserModal({ existing = null, employees = [], menuPermissions
                   </div>
                 `).join('')}
               </div>
+            </div>
+          </div>
+          <div class="employee-notes" id="user-pa-scope-section">
+            <div class="user-perm-panel">
+              <div class="user-perm-head">
+                <strong>Akses Portal /PA &amp; Departemen Kelolaan</strong>
+                <div class="user-perm-tools" id="user-pa-tools">
+                  <button type="button" class="btn btn-secondary btn-xs" id="user-pa-select-all">Semua Dept</button>
+                  <button type="button" class="btn btn-secondary btn-xs" id="user-pa-clear-depts">Kosongkan Dept</button>
+                </div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:14px;margin:8px 0">
+                <label class="user-perm-item">
+                  <input type="checkbox" id="user-pa-enabled">
+                  <span>Aktifkan Portal /PA (Penilaian Pimpinan Departemen)</span>
+                </label>
+                <label class="user-perm-item">
+                  <input type="checkbox" id="user-pa-only">
+                  <span>Hanya Portal /PA (Arahkan langsung ke /PA saat login)</span>
+                </label>
+                <label class="user-perm-item">
+                  <input type="checkbox" id="user-pa-all-depts">
+                  <span>Akses Semua Departemen</span>
+                </label>
+              </div>
+              <div id="user-pa-depts-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:6px;max-height:165px;overflow-y:auto;padding-top:4px"></div>
             </div>
           </div>
         </div>
@@ -1764,21 +1792,129 @@ export function openUserModal({ existing = null, employees = [], menuPermissions
     applyAllowedViews(Array.isArray(savedViews) && savedViews.length ? savedViews : STANDARD_DEFAULT_MENU_VIEWS);
   }
 
+  const paScopeSection = $('#user-pa-scope-section', modal);
+  const paEnabledCb = $('#user-pa-enabled', modal);
+  const paOnlyCb = $('#user-pa-only', modal);
+  const paAllDeptsCb = $('#user-pa-all-depts', modal);
+  const paDeptsGrid = $('#user-pa-depts-grid', modal);
+
+  const deptSet = new Set(DEFAULT_CANONICAL_SLOCS.map(d => String(d).trim().toUpperCase()));
+  for (const emp of (employees || [])) {
+    const d = String(emp?.department || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    if (d && d !== '-' && d !== '—') deptSet.add(d);
+  }
+  const existingPaScope = existing ? getStoredPaScopeForUser(existing, paScopesMap) : null;
+  for (const d of (existingPaScope?.departments || [])) {
+    const clean = String(d || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    if (clean && clean !== '*') deptSet.add(clean);
+  }
+  const allDeptChoices = [...deptSet].sort((a, b) => a.localeCompare(b, 'id'));
+  if (paDeptsGrid) {
+    paDeptsGrid.innerHTML = allDeptChoices.map(dept => `
+      <label class="user-perm-item">
+        <input type="checkbox" name="pa_dept" value="${esc(dept)}">
+        <span>${esc(dept)}</span>
+      </label>
+    `).join('');
+  }
+  const paDeptCheckboxes = [...modal.querySelectorAll('input[name="pa_dept"]')];
+
+  const paPortalMenuCb = permCheckboxes.find(cb => cb.value === 'paPortal');
+  const syncPaUiState = () => {
+    const isPaOn = Boolean(paEnabledCb?.checked);
+    const isAllDepts = Boolean(paAllDeptsCb?.checked);
+    if (paOnlyCb) {
+      paOnlyCb.disabled = !isPaOn;
+      if (!isPaOn) paOnlyCb.checked = false;
+    }
+    if (paAllDeptsCb) paAllDeptsCb.disabled = !isPaOn;
+    paDeptCheckboxes.forEach(cb => {
+      cb.disabled = !isPaOn || isAllDepts;
+    });
+    if (paPortalMenuCb && !editingRoot) {
+      paPortalMenuCb.checked = isPaOn;
+      updatePermCount();
+    }
+  };
+
+  if (editingRoot) {
+    paScopeSection?.classList.add('hidden');
+  } else {
+    paScopeSection?.classList.remove('hidden');
+    const savedViewsList = existing ? getStoredViewsForUser(existing, menuPermissionsMap) : null;
+    const effectiveViews = Array.isArray(savedViewsList) && savedViewsList.length
+      ? savedViewsList
+      : STANDARD_DEFAULT_MENU_VIEWS;
+    const paEnabledInit = existingPaScope
+      ? existingPaScope.enabled !== false
+      : effectiveViews.includes('paPortal');
+    if (paEnabledCb) paEnabledCb.checked = paEnabledInit;
+    if (paOnlyCb) paOnlyCb.checked = Boolean(existingPaScope?.paOnly);
+    if (paAllDeptsCb) paAllDeptsCb.checked = Boolean(existingPaScope?.allDepartments);
+    const selectedDeptSet = new Set(existingPaScope?.departments || []);
+    paDeptCheckboxes.forEach(cb => {
+      cb.checked = selectedDeptSet.has(cb.value);
+    });
+    syncPaUiState();
+  }
+
   permCheckboxes.forEach(cb => {
-    cb.onchange = updatePermCount;
+    cb.onchange = () => {
+      if (cb.value === 'paPortal' && paEnabledCb && !editingRoot) {
+        paEnabledCb.checked = cb.checked;
+        syncPaUiState();
+      } else {
+        updatePermCount();
+      }
+    };
   });
-  $('#user-perm-all', modal).onclick = () => applyAllowedViews(ALL_CONFIGURABLE_MENU_VIEWS);
-  $('#user-perm-standard', modal).onclick = () => applyAllowedViews(STANDARD_DEFAULT_MENU_VIEWS);
-  $('#user-perm-clear', modal).onclick = () => applyAllowedViews(['dashboard']);
+  $('#user-perm-all', modal).onclick = () => {
+    applyAllowedViews(ALL_CONFIGURABLE_MENU_VIEWS);
+    if (paEnabledCb && !editingRoot) { paEnabledCb.checked = true; syncPaUiState(); }
+  };
+  $('#user-perm-standard', modal).onclick = () => {
+    applyAllowedViews(STANDARD_DEFAULT_MENU_VIEWS);
+    if (paEnabledCb && !editingRoot) { paEnabledCb.checked = STANDARD_DEFAULT_MENU_VIEWS.includes('paPortal'); syncPaUiState(); }
+  };
+  $('#user-perm-clear', modal).onclick = () => {
+    applyAllowedViews(['dashboard']);
+    if (paEnabledCb && !editingRoot) { paEnabledCb.checked = false; syncPaUiState(); }
+  };
   modal.querySelectorAll('[data-perm-group-toggle]').forEach(btn => {
     btn.onclick = () => {
       const grp = btn.closest('[data-perm-group]');
       const cbs = [...(grp?.querySelectorAll('input[name="menu_perm"]') || [])];
       const allChecked = cbs.length > 0 && cbs.every(c => c.checked);
       cbs.forEach(c => { c.checked = !allChecked; });
-      updatePermCount();
+      if (paPortalMenuCb && paEnabledCb && !editingRoot) {
+        paEnabledCb.checked = paPortalMenuCb.checked;
+        syncPaUiState();
+      } else {
+        updatePermCount();
+      }
     };
   });
+
+  paEnabledCb?.addEventListener('change', syncPaUiState);
+  paAllDeptsCb?.addEventListener('change', syncPaUiState);
+  paOnlyCb?.addEventListener('change', () => {
+    if (paOnlyCb.checked && paEnabledCb && !editingRoot) {
+      paEnabledCb.checked = true;
+      applyAllowedViews(['paPortal']);
+      syncPaUiState();
+    }
+  });
+  $('#user-pa-select-all', modal).onclick = () => {
+    if (paEnabledCb) paEnabledCb.checked = true;
+    if (paAllDeptsCb) paAllDeptsCb.checked = false;
+    paDeptCheckboxes.forEach(cb => { cb.checked = true; });
+    syncPaUiState();
+  };
+  $('#user-pa-clear-depts', modal).onclick = () => {
+    if (paAllDeptsCb) paAllDeptsCb.checked = false;
+    paDeptCheckboxes.forEach(cb => { cb.checked = false; });
+    syncPaUiState();
+  };
 
   const eligibleEmployees = [...(employees || [])]
     .filter(emp => String(emp.employee_no || '').trim().length >= 3)
@@ -1850,17 +1986,44 @@ export function openUserModal({ existing = null, employees = [], menuPermissions
       errorBox.textContent = 'PIN must be 4–12 numeric digits.';
       return;
     }
-    const allowedViews = editingRoot
+    const paEnabled = editingRoot ? true : Boolean(paEnabledCb?.checked);
+    const paOnly = !editingRoot && paEnabled && Boolean(paOnlyCb?.checked);
+    const paAllDepts = editingRoot ? true : Boolean(paAllDeptsCb?.checked);
+    const paDepartments = editingRoot
+      ? []
+      : paDeptCheckboxes.filter(cb => cb.checked).map(cb => cb.value);
+
+    if (!editingRoot && paEnabled && !paAllDepts && !paDepartments.length) {
+      errorBox.textContent = 'Pilih minimal 1 departemen kelolaan untuk Portal /PA (atau centang Akses Semua Departemen).';
+      return;
+    }
+
+    let allowedViews = editingRoot
       ? [...ALL_CONFIGURABLE_MENU_VIEWS]
       : permCheckboxes.filter(cb => cb.checked).map(cb => cb.value);
+    if (!editingRoot && paEnabled && !allowedViews.includes('paPortal')) {
+      allowedViews = [...allowedViews, 'paPortal'];
+    }
+    if (!editingRoot && !paEnabled) {
+      allowedViews = allowedViews.filter(v => v !== 'paPortal');
+    }
     if (!editingRoot && !allowedViews.length) {
       errorBox.textContent = 'Pilih minimal 1 menu yang dapat diakses oleh user.';
       return;
     }
+    const paScope = editingRoot
+      ? { enabled: true, allDepartments: true, paOnly: false, departments: [] }
+      : {
+          enabled: paEnabled,
+          allDepartments: paAllDepts,
+          paOnly,
+          departments: paAllDepts ? [] : paDepartments
+        };
+
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving…';
     try {
-      await onSave({ nik, full_name: fullName, role: 'Superadmin', pin, allowed_views: allowedViews });
+      await onSave({ nik, full_name: fullName, role: 'Superadmin', pin, allowed_views: allowedViews, pa_scope: paScope });
       modal.classList.add('hidden');
     } catch (err) {
       errorBox.textContent = err.message || 'Failed to save user.';

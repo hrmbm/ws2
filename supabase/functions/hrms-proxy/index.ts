@@ -836,6 +836,58 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(leaveRes.data, 200);
     }
 
+    if (rawAction === 'pull_attendance' || rawAction === 'hrms_sync_pull_attendance') {
+      const targetYear = String(body.year || body.tahun || '2026').trim();
+      const defaultMonths = ['JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI', 'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER'];
+      const reqMonths = Array.isArray(body.months) && body.months.length
+        ? body.months.map(m => String(m || '').trim().toUpperCase()).filter(Boolean)
+        : (body.bulan ? [String(body.bulan).trim().toUpperCase()] : defaultMonths);
+
+      const auth = await loginHrmsGas(webAppUrl, email, password);
+      if (!auth.ok) {
+        return jsonResponse({
+          ok: false,
+          code: auth.code || 'HRMS_AUTH_FAILED',
+          error: auth.error || 'Login ke HRMS gagal.'
+        }, auth.status || 401);
+      }
+      const { token } = auth;
+      try {
+        const allRows: Array<Record<string, unknown>> = [];
+        const byMonth: Record<string, number> = {};
+        for (const bulan of reqMonths) {
+          const attRes = await invokeHrmsGasRpc(webAppUrl, 'getAbsensi', [token, { bulan, tahun: targetYear }, null]);
+          const payload = attRes?.result as Record<string, unknown> | unknown[] | null;
+          const rows = Array.isArray(payload)
+            ? payload
+            : (Array.isArray(payload?.data)
+              ? payload.data
+              : (Array.isArray(payload?.rows) ? payload.rows : []));
+          byMonth[bulan] = rows.length;
+          for (const row of rows as Array<Record<string, unknown>>) {
+            if (row && typeof row === 'object') {
+              allRows.push({
+                ...row,
+                BULAN: row.BULAN ?? row.bulan ?? bulan,
+                TAHUN: row.TAHUN ?? row.tahun ?? targetYear
+              });
+            }
+          }
+        }
+        return jsonResponse({
+          ok: true,
+          mode: 'gas_rpc_edge_pull_attendance',
+          year: Number(targetYear) || 2026,
+          months: reqMonths,
+          byMonth,
+          rows: allRows,
+          pulledAt: new Date().toISOString()
+        }, 200);
+      } finally {
+        await invokeHrmsGasRpc(webAppUrl, 'logout', [token]).catch(() => {});
+      }
+    }
+
     const pullRes = await pullEmployeesViaGasRpc(webAppUrl, email, password);
     if (!pullRes.ok) {
       return jsonResponse({

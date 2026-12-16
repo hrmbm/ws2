@@ -7408,6 +7408,366 @@ thead th.th-has-filter {
   border-top: 4px solid var(--red, #b91c1c);
 }
 
+/* ============================================================================
+ * Performance Appraisal (Staff >> Performance Appraisal)
+ * ============================================================================ */
+.pa-admin-split {
+  display: grid;
+  grid-template-columns: minmax(320px, 430px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.pa-roster-card {
+  position: sticky;
+  top: 72px;
+}
+
+.pa-roster-table-wrap {
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.pa-roster-table td,
+.pa-roster-table th {
+  font-size: 12px;
+  padding: 7px 8px;
+}
+
+.pa-roster-table tbody tr.pa-roster-row {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.pa-roster-table tbody tr.pa-roster-row:hover {
+  background: #f8fafc;
+}
+
+.pa-roster-table tbody tr.pa-roster-row.is-selected {
+  background: #e9f3f5;
+}
+
+.pa-roster-name {
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.pa-roster-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.pa-status-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.pa-st-empty { background: #f1f5f9; color: #475569; }
+.pa-st-draft { background: #fef3c7; color: #92400e; }
+.pa-st-submitted { background: #dbeafe; color: #1e40af; }
+.pa-st-final { background: #dcfce7; color: #166534; }
+
+.pa-detail-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.pa-hr-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pa-hr-section-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.pa-hr-scores-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.pa-score-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.pa-score-num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.pa-hr-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px 12px;
+}
+
+.pa-hr-notes-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pa-hr-save-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.pa-master-wrap {
+  overflow-x: auto;
+  padding: 4px;
+  background: #f1f5f9;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+.pa-master-sheet {
+  min-width: 920px;
+  font-family: Calibri, Arial, Helvetica, sans-serif;
+  color: #000000;
+  background: #ffffff;
+  border: 1.5px solid #000000;
+  padding: 10px 12px;
+}
+
+.pa-master-header-band {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: center;
+  border-bottom: 1.5px solid #000000;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+}
+
+.pa-master-year-box {
+  font-family: 'Bookman Old Style', Georgia, serif;
+  font-size: 20px;
+  font-weight: 700;
+  text-align: center;
+  border-right: 1px solid #000000;
+  padding-right: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pa-master-title-box { text-align: center; }
+
+.pa-master-title-top {
+  font-family: 'Bookman Old Style', Georgia, serif;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.pa-master-title-main {
+  font-family: 'Bookman Old Style', Georgia, serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.pa-master-meta-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 7px;
+  font-size: 11px;
+}
+
+.pa-master-meta-table td {
+  padding: 2.5px 6px;
+  border: 1px solid #94a3b8;
+}
+
+.pa-m-meta-lbl { font-weight: 700; background: #ffffff; }
+.pa-m-meta-colon { text-align: center; font-weight: 700; background: #ffffff; }
+.pa-m-meta-val { background: #ddebf7; font-weight: 700; color: #000000; }
+.pa-m-meta-side { border: 0 !important; background: transparent !important; }
+
+.pa-master-eval-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 9.5px;
+  line-height: 1.28;
+}
+
+.pa-master-eval-table th,
+.pa-master-eval-table td {
+  border: 1px solid #000000;
+  padding: 3.5px 5px;
+  color: #000000;
+  vertical-align: middle;
+}
+
+.pa-m-th-gray {
+  background: #d9d9d9;
+  font-weight: 700;
+  text-align: center;
+  font-size: 10.5px;
+}
+
+.pa-m-th-sub {
+  background: #ededed;
+  font-weight: 700;
+  text-align: center;
+  font-size: 10px;
+}
+
+.pa-m-asp-range th {
+  background: #f8fafc;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 5px;
+}
+
+.pa-m-asp-title {
+  text-align: left;
+  font-size: 10px !important;
+  font-weight: 700;
+  background: #f1f5f9 !important;
+}
+
+.pa-m-range-cell > span,
+.pa-m-asp-pm th > span {
+  display: inline-block;
+  width: 50%;
+  text-align: center;
+}
+
+.pa-m-asp-pm th {
+  background: #ffffff;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+}
+
+.pa-m-score-spacer {
+  background: #f8fafc;
+  padding: 1px !important;
+}
+
+.pa-m-asp-sub {
+  font-size: 9px;
+  vertical-align: top !important;
+}
+
+.pa-m-crit-desc {
+  font-size: 8.8px;
+  vertical-align: top !important;
+}
+
+.pa-m-score {
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: #ffffff;
+}
+
+.pa-m-score.is-blue {
+  background: #ddebf7;
+}
+
+.pa-master-footer-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1.5fr 0.42fr;
+  gap: 8px;
+  margin-top: 8px;
+  align-items: start;
+}
+
+.pa-m-signers-table,
+.pa-m-prev-table,
+.pa-m-warn-table,
+.pa-m-att-table,
+.pa-m-total-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9.2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pa-m-signers-table td {
+  padding: 3px 4px;
+  border-bottom: 1px solid #cbd5e1;
+}
+
+.pa-m-line-val { font-weight: 600; }
+.pa-m-prev-table { margin-top: 6px; }
+
+.pa-m-prev-table th,
+.pa-m-prev-table td {
+  border: 1px solid #000000;
+  padding: 3px 4px;
+  text-align: center;
+}
+
+.pa-m-prev-table thead th { background: #ededed; font-weight: 700; }
+.pa-m-prev-lbl { text-align: left !important; font-weight: 600; }
+.pa-m-prev-val { font-weight: 700; }
+
+.pa-m-warn-table th,
+.pa-m-warn-table td,
+.pa-m-att-table th,
+.pa-m-att-table td,
+.pa-m-total-table th,
+.pa-m-total-table td {
+  border: 1px solid #000000;
+  padding: 3px 4px;
+  text-align: center;
+}
+
+.pa-m-warn-title { background: #d9d9d9; font-weight: 700; }
+.pa-m-warn-table thead tr:nth-child(2) th { background: #f8fafc; font-weight: 700; }
+.pa-m-att-table { margin-top: 6px; }
+.pa-m-att-title { background: #ddebf7; font-weight: 700; }
+.pa-m-att-table thead tr:nth-child(2) th { background: #f8fafc; font-weight: 700; font-size: 8.4px; }
+.pa-m-att-table tbody td { background: #ddebf7; font-weight: 700; }
+.pa-m-total-table th { background: #d9d9d9; font-weight: 700; }
+
+.pa-m-total-val,
+.pa-m-step-val {
+  font-size: 16px;
+  font-weight: 700;
+  height: 30px;
+  background: #ddebf7;
+}
+
+@media (max-width: 1180px) {
+  .pa-admin-split {
+    grid-template-columns: 1fr;
+  }
+  .pa-roster-card {
+    position: static;
+  }
+  .pa-hr-scores-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .pa-hr-scores-grid,
+  .pa-hr-notes-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+
 
 
 

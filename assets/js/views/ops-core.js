@@ -43,6 +43,10 @@ import {
   DEMO_HRMS_CONNECTOR_KEY,
   normalizeHrmsConnectorConfig
 } from '../hrms-sync-logic.js?v=20261124-hrga-workspace-22';
+import {
+  normalizeMonthlyRecapList,
+  buildPaRecordSummary
+} from '../pa-logic.js?v=20261124-hrga-workspace-22';
 
 // Heavy domain chunks (~251 KB combined) lazy-loaded only when their views or actions are opened
 let _seedModP = null;
@@ -113,6 +117,8 @@ export const STATIONERY_PR_DRAFTS_KEY = 'hrga_atk_pr_drafts_v1';
 export const STATIONERY_STOCK_DRAFTS_KEY = 'hrga_atk_stock_drafts_v1';
 export const STATIONERY_DEPTS_KEY = 'hrga_atk_departments_v1';
 export const STATIONERY_MATERIAL_META_KEY = 'hrga_atk_material_meta_v1';
+export const STAFF_MONTHLY_RECAPS_KEY = 'hrga_staff_monthly_recaps_v1';
+export const PA_RECORDS_SETTINGS_KEY = 'hrga_pa_records_v1';
 export const ATK_STOCK_CLEANUP_KEY = 'hrga_atk_stock_reset_v22';
 export const OPS_STATE_IDB_KEY = 'ops_state_snapshot';
 export const OPS_STATE_TTL_MS = 120000;
@@ -1685,4 +1691,227 @@ export async function getDashboardModuleSummary(ctx) {
   };
 }
 
+export async function loadMonthlyAttendanceRecaps(ctx, { year = 2026 } = {}) {
+  const numYear = Number(year) || 2026;
+  if (ctx?.isDemoMode || !ctx?.supabase) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STAFF_MONTHLY_RECAPS_KEY) || '[]');
+      return normalizeMonthlyRecapList(Array.isArray(raw) ? raw : []).filter(r => r.year === numYear);
+    } catch {
+      return [];
+    }
+  }
+  const merged = [];
+  try {
+    const res = await ctx.supabase
+      .from('staff_attendance_monthly_recaps')
+      .select('*')
+      .eq('year', numYear)
+      .order('month', { ascending: true });
+    if (!res?.error && Array.isArray(res?.data) && res.data.length) {
+      merged.push(...res.data);
+    }
+  } catch {}
+  if (!merged.length) {
+    try {
+      const { data } = await ctx.supabase
+        .from('portal_settings')
+        .select('value')
+        .eq('key', STAFF_MONTHLY_RECAPS_KEY)
+        .maybeSingle();
+      if (Array.isArray(data?.value)) {
+        merged.push(...data.value);
+      }
+    } catch {}
+  }
+  return normalizeMonthlyRecapList(merged).filter(r => r.year === numYear);
+}
+
+export async function saveMonthlyAttendanceRecaps(ctx, rawRows = []) {
+  const normalized = normalizeMonthlyRecapList(rawRows);
+  if (!normalized.length) return [];
+  if (ctx?.isDemoMode || !ctx?.supabase) {
+    let existing = [];
+    try {
+      existing = JSON.parse(localStorage.getItem(STAFF_MONTHLY_RECAPS_KEY) || '[]');
+    } catch { existing = []; }
+    const combined = normalizeMonthlyRecapList([...(Array.isArray(existing) ? existing : []), ...normalized]);
+    try { localStorage.setItem(STAFF_MONTHLY_RECAPS_KEY, JSON.stringify(combined)); } catch {}
+    return normalized;
+  }
+
+  let savedToTable = false;
+  try {
+    if (typeof ctx.supabase.rpc === 'function') {
+      const { error } = await ctx.supabase.rpc('upsert_staff_monthly_recaps', { p_rows: normalized });
+      if (!error) savedToTable = true;
+    }
+    if (!savedToTable) {
+      const chunkSize = 200;
+      for (let i = 0; i < normalized.length; i += chunkSize) {
+        const chunk = normalized.slice(i, i + chunkSize).map(r => ({
+          ...r,
+          updated_at: new Date().toISOString()
+        }));
+        const { error } = await ctx.supabase
+          .from('staff_attendance_monthly_recaps')
+          .upsert(chunk, { onConflict: 'year,month,norm_nik' });
+        if (error) throw error;
+      }
+      savedToTable = true;
+    }
+  } catch {}
+
+  if (!savedToTable) {
+    let existing = [];
+    try {
+      const { data } = await ctx.supabase
+        .from('portal_settings')
+        .select('value')
+        .eq('key', STAFF_MONTHLY_RECAPS_KEY)
+        .maybeSingle();
+      if (Array.isArray(data?.value)) existing = data.value;
+    } catch {}
+    const combined = normalizeMonthlyRecapList([...existing, ...normalized]);
+    await savePortalSettingsBatch(ctx.supabase, [{ key: STAFF_MONTHLY_RECAPS_KEY, value: combined }]);
+  }
+  return normalized;
+}
+
+export async function loadPerformanceAppraisals(ctx, { year = 2026 } = {}) {
+  const numYear = Number(year) || 2026;
+  if (ctx?.isDemoMode || !ctx?.supabase) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PA_RECORDS_SETTINGS_KEY) || '[]');
+      return (Array.isArray(raw) ? raw : [])
+        .filter(r => Number(r?.appraisal_year || 2026) === numYear)
+        .map(r => buildPaRecordSummary(r));
+    } catch {
+      return [];
+    }
+  }
+  let rows = [];
+  let tableReadOk = false;
+  try {
+    const res = await ctx.supabase
+      .from('performance_appraisals')
+      .select('*')
+      .eq('appraisal_year', numYear)
+      .order('employee_name', { ascending: true });
+    if (!res?.error && Array.isArray(res?.data)) {
+      rows = res.data;
+      tableReadOk = true;
+    }
+  } catch {}
+  if (!tableReadOk || !rows.length) {
+    try {
+      const { data } = await ctx.supabase
+        .from('portal_settings')
+        .select('value')
+        .eq('key', PA_RECORDS_SETTINGS_KEY)
+        .maybeSingle();
+      if (Array.isArray(data?.value) && data.value.length) {
+        const map = new Map();
+        for (const r of [...data.value, ...rows]) {
+          if (Number(r?.appraisal_year || 2026) !== numYear) continue;
+          const k = `${r.appraisal_year}|${compactNik(r.norm_nik || r.employee_no || '')}`;
+          if (k) map.set(k, r);
+        }
+        rows = [...map.values()];
+      }
+    } catch {}
+  }
+  return rows.map(r => buildPaRecordSummary(r));
+}
+
+export async function savePerformanceAppraisal(ctx, rawRecord = {}) {
+  const summary = buildPaRecordSummary(rawRecord);
+  const nowIso = new Date().toISOString();
+  const payload = {
+    appraisal_year: summary.appraisal_year,
+    employee_id: normalizeUuidOrNull(summary.employee_id),
+    employee_no: summary.employee_no,
+    norm_nik: summary.norm_nik,
+    employee_name: summary.employee_name,
+    department: summary.department,
+    position: summary.position,
+    company_entity: summary.company_entity,
+    scores: {
+      aspect_1: summary.aspect_1,
+      aspect_2: summary.aspect_2,
+      aspect_3: summary.aspect_3,
+      aspect_4: summary.aspect_4,
+      aspect_5: summary.aspect_5,
+      aspect_6: summary.aspect_6
+    },
+    aspect_1: summary.aspect_1,
+    aspect_2: summary.aspect_2,
+    aspect_3: summary.aspect_3,
+    aspect_4: summary.aspect_4,
+    aspect_5: summary.aspect_5,
+    aspect_6: summary.aspect_6,
+    attendance_1yr: summary.attendance_1yr,
+    warnings: summary.warnings,
+    prev_year_label: summary.prev_year_label,
+    prev_year_score: summary.prev_year_score,
+    prev_year_step: summary.prev_year_step,
+    penilai_1: summary.penilai_1,
+    penilai_2: summary.penilai_2,
+    hrd_reviewer: summary.hrd_reviewer,
+    total_score: summary.total_score,
+    step_plus: summary.step_plus,
+    status: summary.status,
+    evaluator_nik: String(rawRecord?.evaluator_nik || ctx?.profile?.employeeNik || ctx?.profile?.username || '').trim(),
+    evaluator_name: String(rawRecord?.evaluator_name || ctx?.profile?.displayName || summary.penilai_1 || '').trim(),
+    evaluator_notes: summary.evaluator_notes,
+    hr_notes: summary.hr_notes,
+    submitted_at: summary.status === 'submitted' || summary.status === 'finalized'
+      ? (summary.submitted_at || nowIso)
+      : summary.submitted_at,
+    finalized_at: summary.status === 'finalized'
+      ? (summary.finalized_at || nowIso)
+      : summary.finalized_at,
+    updated_at: nowIso
+  };
+
+  if (ctx?.isDemoMode || !ctx?.supabase) {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(PA_RECORDS_SETTINGS_KEY) || '[]'); } catch { list = []; }
+    const next = Array.isArray(list) ? list.filter(r => !(Number(r.appraisal_year) === payload.appraisal_year && compactNik(r.norm_nik || r.employee_no) === payload.norm_nik)) : [];
+    next.push(payload);
+    try { localStorage.setItem(PA_RECORDS_SETTINGS_KEY, JSON.stringify(next)); } catch {}
+    return buildPaRecordSummary(payload);
+  }
+
+  let savedToTable = false;
+  try {
+    const { data, error } = await ctx.supabase
+      .from('performance_appraisals')
+      .upsert(payload, { onConflict: 'appraisal_year,norm_nik' })
+      .select()
+      .maybeSingle();
+    if (!error) {
+      savedToTable = true;
+      if (data) return buildPaRecordSummary(data);
+    }
+  } catch {}
+
+  if (!savedToTable) {
+    let list = [];
+    try {
+      const { data } = await ctx.supabase
+        .from('portal_settings')
+        .select('value')
+        .eq('key', PA_RECORDS_SETTINGS_KEY)
+        .maybeSingle();
+      if (Array.isArray(data?.value)) list = data.value;
+    } catch {}
+    const next = list.filter(r => !(Number(r?.appraisal_year) === payload.appraisal_year && compactNik(r?.norm_nik || r?.employee_no) === payload.norm_nik));
+    next.push(payload);
+    await savePortalSettingsBatch(ctx.supabase, [{ key: PA_RECORDS_SETTINGS_KEY, value: next }]);
+  }
+  return buildPaRecordSummary(payload);
+}
+
 export { DEFAULT_OPS_SETTINGS, DEFAULT_WEEKDAY_OVERTIME_TARIFF, DEFAULT_HOLIDAY_OVERTIME_TARIFF, STAFF_ATTENDANCE_CODE_ORDER, DEFAULT_STAFF_CODEBOOK, consolidateCrossSourceEvents, isEmployeeExcludedFromAttendance };
+
