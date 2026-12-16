@@ -319,9 +319,12 @@ function populatePaSheetXml(templateSheetXml, record = {}, styleIds = {}) {
   xml = setCellValueInSheetXml(xml, 'T48', { value: numOrBlank(record.aspect_6), type: 'number', styleOverride: styleIds.scoreTopBlue });
 
   // Bottom Reviewers
-  xml = setCellValueInSheetXml(xml, 'F53', { value: String(record.penilai_1 || '') });
-  xml = setCellValueInSheetXml(xml, 'F54', { value: String(record.penilai_2 || '') });
-  xml = setCellValueInSheetXml(xml, 'F55', { value: String(record.hrd_reviewer || '') });
+  const proper = s => String(s || '').trim().replace(/\s+/g, ' ').split(' ').filter(Boolean).map(w =>
+    /^[A-Za-z]\.(?:[A-Za-z]\.)+$/.test(w) ? w.toUpperCase() : w.replace(/[A-Za-zÀ-ÖØ-öø-ÿ]+/g, seg => seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase())
+  ).join(' ');
+  xml = setCellValueInSheetXml(xml, 'F53', { value: proper(record.penilai_1 || '') });
+  xml = setCellValueInSheetXml(xml, 'F54', { value: proper(record.penilai_2 || '') });
+  xml = setCellValueInSheetXml(xml, 'F55', { value: proper(record.hrd_reviewer || 'Diana Anita Sari') });
 
   // Previous Year Result
   const prevLabel = String(record.prev_year_label || (year - 1)).trim();

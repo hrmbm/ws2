@@ -1351,3 +1351,74 @@
 - [x] **Sub-Segment 2.2 (Tes Phase 35, Stamping, Compile, Lint & Secret Audit)**:
   - Menambahkan tes regresi Phase 35 pada `tests/pa-logic.test.mjs`, menjalankan `stamp-version.mjs` 2×, memastikan 0 kebocoran token/password Supabase di repo, menjalankan `compile_applet` + `lint_applet`, dan memverifikasi server port `3000`.
 
+
+---
+
+## Phase 36: Performance Appraisal Overhaul (Client XLSX, 2-Card UI, Mapping Penilai & Optimasi Ekstrem), Periode Des 2026 (`6 Des–5 Jan`), Rumus Ekstra Meal Fleksibel, Penyesuaian `Lewat Hari`, Format Tanggal `dd-mm-yyyy` & Clean UI
+
+### Segment 0: Hasil Reading, Analisa & Plan Eksekusi
+- [x] **Sub-Segment 0.1 (Reading & Analisa Kesinambungan Kode + Backend Read-Only)**:
+  - **Performance Appraisal (`pa-logic.js`, `pa-portal.js`, `ops-pa-views.js`, `pa-xlsx-exporter.mjs`, `ops-settings-views.js`)**:
+    - Ekspor Excel saat ini memanggil `POST ./api/pa/export-xlsx` di `ops-pa-views.js`, sehingga memicu `HTTP 405` di host statis / lingkungan tanpa endpoint POST tersebut. Template `./Master Form PA/Form (2).xlsx` (`Sheet: Baru`, `$B$2:$X$63`) bisa diambil via `GET` dan di-clone 100% di browser memakai ZIP parser/writer + `DecompressionStream`/`CompressionStream('deflate-raw')` (tanpa kehilangan border, font Bookman Old Style/Calibri, warna, maupun setup Legal Landscape 51%).
+    - Default `hrd_reviewer` masih kosong (`''`), dan `penilai_1` / `penilai_2` belum memiliki peta manual per departemen / per karyawan (huruf Proper Case) di Settings Tab 7 (`Portal /PA & Penilai`).
+    - `/PA` (`pa-portal.js`) masih menampilkan denominator `/ 80` dan kotak catatan `#pa-evaluator-notes`, sementara `ops-pa-views.js` masih memuat `domain: 'attendance'` penuh (`rawEvents` besar), baris subtitle `Sumber absen 1 thn: ...`, tombol `#paRecalcDisciplineBtn`, dan `.pa-hr-notes-row` (`Catatan Pimpinan (/PA)` & `Catatan Evaluasi HRD / GA`).
+    - Tampilan `Staff >> Performance Appraisal` saat ini hanya 1 tampilan split; akan diubah menjadi 2 kartu pemilih (`.drv-report-cards`) dengan kartu default **`PA Conclusion`** (tabel konklusi lengkap) dan kartu kedua **`Penyesuaian manual`** (form edit + preview Master Form PA), serta penghitungan total & Aspek 6 sepenuhnya otomatis tanpa tombol Hitung Ulang.
+  - **Periode Bulanan Karyawan (`attendance-logic.js`, `pa-logic.js`, `ops-pa-views.js`, `pa-portal.js`)**:
+    - `getStaffPayrollPeriodWindow(monthKey)` dan `getStaffPayrollPeriodKeyForDate(isoDate)` sebelumnya menggeser `2026-12` ke `2026-11-06..2026-12-05`. Diselaraskan ke definisi HRMS & perusahaan: periode bulan `MM` tahun `YYYY` berjalan mulai tanggal `cutoffStartDay` (`06`) bulan `MM` hingga tanggal `cutoffEndDay` (`05`) bulan `MM+1` (contoh: **`6 Des 2026 – 5 Jan 2027` = Periode Desember 2026 / `2026-12`**). Rentang evaluasi Desember PA ikut diselaraskan (`YYYY-12-06 .. (YYYY+1)-01-05`).
+  - **Rumus Ekstra Meal Fleksibel (`ops-settings-logic.js`, `attendance-logic.js`, `ops-core.js`, `ops-settings-views.js`, `driver-logic.js`)**:
+    - Saat ini default dan RPC SQL memakai 3 lapis (`6.000 / 8.000 / 10.000`) dengan anchor Sabtu `17:00`. Diperbarui menjadi 4 lapis yang fleksibel/dapat diatur di Settings:
+      - Senin–Jumat mulai `17:00`: `17:00–19:00 = 6.000`, `19:00–21:00 = +6.000`, `21:00–23:00 = +8.000`, `23:00–01:00 = +10.000`, dan setiap `+2 jam` berikutnya `+10.000`.
+      - Sabtu mulai `15:00`: `15:00–17:00 = 6.000`, `17:00–19:00 = +6.000`, `19:00–21:00 = +8.000`, `21:00–23:00 = +10.000`, dan setiap `+2 jam` berikutnya `+10.000`.
+    - Karena backend Supabase bersikap read-only, `hydrateStaffMealRpcPayload()` dan `hydrateStaffComputedRpcPayload()` di `ops-core.js` akan menghitung ulang `overtimeHours`, `ekstraUnits`, `ekstraMealAmount`, `combinedAmount`, dan total periode di client menggunakan `computeStaffDayOvertimeHours()` + `calculateEkstraMeal()` dengan konfigurasi terbaru (termasuk migrasi aman pengaturan lama yang belum memiliki `ekstraMealThird2hAmount`).
+  - **Penyesuaian `Lewat Hari` di Staff Attendance Management (`ops-staff-views.js`, `ops-core.js`, `attendance-logic.js`)**:
+    - Berdasarkan audit fungsi SQL read-only `att_normalize_staff_code`, menyimpan nilai custom di `staff_attendance_reviews.final_code` akan dinormalisasi menjadi `'CT'` pada karyawan Reholz. Oleh karena itu, opsi paling bawah **`Lewat Hari`** (`LEWAT_HARI`) akan menyimpan kode kehadiran sah (`'H'`/`'T'` sesuai jam masuk vs jadwal) ke `final_code`, menyematkan penanda `[LEWAT_HARI]` di `staff_attendance_reviews.reason`, serta menarik otomatis tap pulang pagi dari tanggal berikutnya (`work_date + 1`) ke kolom `check_out_time` (tetap bisa diisi/diubah manual bila kosong di mesin) sehingga terhitung sebagai lembur lewat hari di tanggal transaksi asli.
+  - **Format Tanggal `dd-mm-yyyy` Menyeluruh (`common.js`, `workspace.css`, semua view & modal)**:
+    - Kontrol `<input type="date">` bawaan browser sering mengikuti locale OS (`mm/dd/yyyy`). Ditambahkan pembungkus UI terpusat `.dmy-date-wrap` di `common.js` (sinkron dua arah terhadap elemen `<input type="date">` asli berformat ISO) agar seluruh pemilih tanggal maupun seluruh tampilan tanggal tabel/sub-judul konsisten **`dd-mm-yyyy`** tanpa memutus logika `.value` ISO di belakangnya.
+- [x] **Sub-Segment 0.2 (Plan Eksekusi Phase 36)**:
+  1. **Segment 1 — Performance Appraisal Overhaul & Optimasi Ekstrem**:
+     - Buat `/assets/js/pa-xlsx-client.js` untuk ekspor Excel single & batch langsung di browser dari `./Master Form PA/Form (2).xlsx` (hilangkan error HTTP 405).
+     - Perbarui `pa-logic.js` & `scripts/pa-xlsx-exporter.mjs`: Proper Case (`Diana Anita Sari` default HRD, mapper `Penilai I` & `Penilai II`), auto kalkulasi nilai/step, dan periode Des `YYYY-12-06 .. (YYYY+1)-01-05`.
+     - Perbarui `ops-settings-views.js` (Tab 7): editor pemetaan `Penilai I` & `Penilai II` per departemen dan/atau per karyawan khusus.
+     - Perbarui `ops-pa-views.js` (`2 kartu`: `PA Conclusion` default & `Penyesuaian manual`; hapus `Sumber absen 1 thn`, `#paRecalcDisciplineBtn`, `.pa-hr-notes-row`, dan `domain:'attendance'`), serta `pa-portal.js`/`pa.css`/`pa/index.html` (`/100` penuh mencakup Aspek 6, hapus `#pa-evaluator-notes`, UI bersih).
+  2. **Segment 2 — Penyelarasan Periode (`6 Des–5 Jan = Des 2026`), Rumus Ekstra Meal Fleksibel & Fitur `Lewat Hari`**:
+     - Perbarui `ops-settings-logic.js`, `attendance-logic.js`, `ops-settings-views.js`, `ops-core.js`, dan `ops-staff-views.js`.
+  3. **Segment 3 — Format Tanggal Global `dd-mm-yyyy`, Clean UI, Tes & Verifikasi Build**:
+     - Pasang pemilih & tampilan tanggal `dd-mm-yyyy` konsisten di `common.js`, `workspace.css`, dan semua view; bersihkan teks panduan tidak perlu; perbarui `tests/*.mjs`; tulis progress final di `PROGRESS.md`; jalankan `stamp-version.mjs` 2×, `npm run build`, `compile_applet` + `lint_applet`, dan verifikasi live server port `3000`.
+
+### Segment 1: Performance Appraisal Overhaul & Optimasi Ekstrem
+- [x] **Sub-Segment 1.1 (`assets/js/pa-xlsx-client.js`, `assets/js/pa-logic.js`, `scripts/pa-xlsx-exporter.mjs`)**:
+  - Membuat generator XLSX client-side murni (`pa-xlsx-client.js`) yang mengambil `./Master Form PA/Form (2).xlsx` via `GET`, mempertahankan 100% style/border/merge sheet `Baru` (`$B$2:$X$63`), dan menghasilkan single maupun batch multi-sheet workbook langsung di browser (menghilangkan error `HTTP 405`).
+  - Menambahkan `toProperCaseName()`, `PA_DEFAULT_HRD_REVIEWER = 'Diana Anita Sari'`, `normalizePaEvaluatorMappings()`, serta `resolveEvaluatorNamesForEmployee()` di `pa-logic.js` dan `pa-xlsx-exporter.mjs`, dengan penilai kosong tetap kosong jika belum dipetakan.
+  - Menyelaraskan agregasi absensi Desember pada `aggregateOneYearAttendanceForEmployee()` menggunakan `getStaffPayrollPeriodWindow('${year}-12')`.
+- [x] **Sub-Segment 1.2 (`assets/js/views/ops-core.js`, `assets/js/views/ops-settings-views.js`)**:
+  - Menambahkan `loadPaEvaluatorMappings()` dan `savePaEvaluatorMappings()` ber-cache di `ops-core.js`.
+  - Menambahkan tabel pemetaan manual `Penilai I (Atasan Langsung)` & `Penilai II (1 Tingkat Diatas)` per departemen maupun pengecualian per karyawan (huruf Proper Case) pada Settings Tab 7 (`Portal /PA & Penilai`).
+  - Menambahkan field konfigurasi anchor Ekstra Meal (`Senin–Jumat 17:00`, `Sabtu 15:00`) dan tarif 4 lapis (`6.000 / 6.000 / 8.000 / 10.000`) pada Settings Tab 1.
+- [x] **Sub-Segment 1.3 (`assets/js/views/ops-pa-views.js`, `assets/js/pa-portal.js`, `assets/css/pa.css`, `assets/css/workspace.css`)**:
+  - Mengubah `Staff >> Performance Appraisal` menjadi 2 kartu pemilih (`.drv-report-cards`): kartu default **`PA Conclusion`** (tabel ringkasan lengkap `Nama`, `NIK`, `A1`–`A6`, `Total Poin`, `Penilai I`, `Penilai II`, `Status`, `Aksi`) dan kartu **`Penyesuaian Manual`** (editor + live preview Master Form PA).
+  - Menghapus baris `Sumber absen 1 thn: ...`, tombol `#paRecalcDisciplineBtn`, dan `.pa-hr-notes-row` (`Catatan Pimpinan (/PA)` & `Catatan Evaluasi HRD / GA`). Kalkulasi total & Aspek 6 berjalan otomatis.
+  - Mengoptimalkan load PA dengan mengganti `domain: 'attendance'` ke `domain: 'settings'` (di live mode) + periode Des penuh via RPC `mode: 'report'`.
+  - Memperbarui `/PA` (`pa-portal.js` & `pa.css`): mengubah seluruh skor ke **`/ 100`** (memasukkan nilai Aspek 6 read-only), menghapus `#pa-evaluator-notes`, serta memelihara Proper Case dan pemetaan penilai.
+
+
+
+### Segment 2: Penyelarasan Periode (`6 Des–5 Jan = Des 2026`), Rumus Ekstra Meal Fleksibel & Fitur `Lewat Hari`
+- [x] **Sub-Segment 2.1 (`assets/js/ops-settings-logic.js`)**:
+  - Menambahkan parameter fleksibel `ekstraMealWeekdayStartTime` (`'17:00'`), `ekstraMealSaturdayStartTime` (`'15:00'`), `ekstraMealFirst2hAmount` (`6000`), `ekstraMealSecond2hAmount` (`6000`), `ekstraMealThird2hAmount` (`8000`), dan `ekstraMealNext2hAmount` (`10000`) pada `DEFAULT_OPS_SETTINGS.attendance` beserta migrasi aman untuk setting tersimpan versi lama.
+  - Memperbarui `calculateEkstraMeal()` dan `calculateEkstraMealUnits()` dengan rumus 4 lapis fleksibel (`6.000 / +6.000 / +8.000 / +10.000` dan `+10.000` setiap `+2 jam` berikutnya).
+- [x] **Sub-Segment 2.2 (`assets/js/attendance-logic.js`)**:
+  - Menyelaraskan `getStaffPayrollPeriodWindow()` dan `getStaffPayrollPeriodKeyForDate()` sehingga periode `6 Des YYYY – 5 Jan (YYYY+1)` teridentifikasi sebagai **Desember `YYYY` (`YYYY-12`)**, seragam dengan HRMS pada semua modul bulanan karyawan.
+  - Memperbarui `computeStaffDayOvertimeHours()`, `evaluateStaffDepartureStatus()`, `resolveStaffDayMealEligibility()`, `processStaffAttendancePeriod()`, dan `processStaffMealAllowanceReport()` untuk mendukung jangkar Ekstra Meal Senin–Jumat (`17:00`) vs Sabtu (`15:00`) serta transaksi **`Lewat Hari` (`[LEWAT_HARI]`)**.
+- [x] **Sub-Segment 2.3 (`assets/js/views/ops-core.js` & `assets/js/views/ops-staff-views.js`)**:
+  - Menambahkan `LEWAT_HARI_TAG`, `loadLewatHariReviewsMap()`, `fetchNextDayMorningPunchMap()`, dan rekalkulasi sisi client pada `hydrateStaffComputedRpcPayload()` + `hydrateStaffMealRpcPayload()` agar rumus 4 lapis Ekstra Meal dan penyesuaian `[LEWAT_HARI]` tetap akurat 100% di atas RPC backend read-only.
+  - Menambahkan opsi paling bawah **`Lewat Hari (Transaksi Hari Ini)`** (`LEWAT_HARI`) di dropdown `.ops-rev-code` pada *Staff Attendance Management*; otomatis memunculkan jam tap pulang pagi hari berikutnya (`work_date + 1`) atau membuka input manual bila kosong, lalu menyimpannya sebagai transaksi hari bersangkutan (`'H'`/`'T'` + tag `[LEWAT_HARI]`).
+
+### Segment 3: Format Tanggal Global `dd-mm-yyyy`, Clean UI, Tes & Verifikasi Build
+- [x] **Sub-Segment 3.1 (`assets/js/common.js`, `assets/css/app.css`, `assets/css/workspace.css`, `assets/js/views/ops-driver-views.js`, `assets/js/views/ops-staff-views.js`, `assets/js/driver-reports.js`)**:
+  - Menambahkan `formatDmyTyping()`, `parseDmyToIso()`, dan `enhanceDmyDateInputs()` di `common.js` beserta `MutationObserver` global sehingga seluruh input `<input type="date">` di Workspace, modal, dan form kandidat tampil serta menerima input dalam format `dd-mm-yyyy`, tetap sinkron penuh dengan `.value` ISO di balik layar dan tombol kalender native.
+  - Menambahkan styling `.dmy-date-wrap` / `.dmy-date-display` / `.dmy-date-cal-btn` pada `app.css` & `workspace.css`.
+  - Menyelaraskan tooltip sel absensi Staff, pesan jadwal driver, dan tanggal tanda tangan laporan ke format `dd-mm-yyyy`.
+- [x] **Sub-Segment 3.2 (Audit Clean UI, Regresi Tes, Stamping & Build)**:
+  - Memverifikasi ketiadaan teks panduan berlebih di `/PA`, *Staff >> Performance Appraisal*, *Staff Attendance Management*, maupun tab *System & Settings*.
+  - Memperbarui ekspektasi periode Desember (`2026-12` = `2026-12-06..2027-01-05`) dan Ekstra Meal 4 lapis (`6.000/6.000/8.000/10.000`, Senin–Jumat `17:00`, Sabtu `15:00`) di `tests/ops-logic.test.mjs`, `tests/perf-arch.test.mjs`, serta menambah pengujian komprehensif Phase 36 di `tests/pa-logic.test.mjs` dan `tests/perf-arch.test.mjs` (`93/93` lulus pada `ops-logic` + `pa-logic` + `perf-arch`).
+  - Memastikan zero kebocoran token/password Supabase di seluruh repositori dan backend `osjikdsebniwnzancsjl` tetap utuh 100% read-only.

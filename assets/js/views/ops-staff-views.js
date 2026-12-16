@@ -67,6 +67,9 @@ import {
   getAllKnownEmployees,
   getStaffEmployeesList,
   STAFF_CODE_CLASS_MAP,
+  LEWAT_HARI_TAG,
+  isLewatHariReason,
+  fetchNextDayMorningPunchMap,
   syncPcLeaveAdjustmentsBatch,
   buildOpsPaginationHtml,
   bindOpsPagination,
@@ -277,6 +280,7 @@ export async function renderStaffManagementView(host, ctx) {
           uploaded_check_out: upOut,
           ruleFlags: d.ruleFlags || [],
           is_confirmed: Boolean(d.is_confirmed),
+          isLewatHari: Boolean(d.isLewatHari || d.isOvernight || isLewatHariReason(d.review_reason)),
           mealMode: mealModeVal,
           mealReason: mealReasonVal
         };
@@ -286,14 +290,63 @@ export async function renderStaffManagementView(host, ctx) {
 
   await recomputeStaffRangeData();
 
+  const nextMorningPunchCache = new Map();
+  const findNextMorningLocal = (nik, workDate) => {
+    const nextDate = shiftIsoDate(workDate, 1);
+    const nk = compactNik(nik);
+    const cacheKey = `${nk}|${nextDate}`;
+    if (nextMorningPunchCache.has(cacheKey)) return nextMorningPunchCache.get(cacheKey);
+    const candidates = [];
+    for (const ev of state.rawEvents || []) {
+      if (compactNik(ev?.employee_no || '') !== nk || String(ev?.work_date || '').slice(0, 10) !== nextDate) continue;
+      for (const rawT of [ev.check_in, ev.check_out]) {
+        const hm = normalizeTime24Hm(rawT || '');
+        if (hm && hm < '12:00') candidates.push(hm);
+      }
+    }
+    const sumNext = summaryByNik.get(nk)?.days?.find(d => d.work_date === nextDate);
+    if (sumNext) {
+      for (const rawT of [sumNext.uploaded_check_in, sumNext.check_in, sumNext.uploaded_check_out]) {
+        const hm = normalizeTime24Hm(rawT || '');
+        if (hm && hm < '12:00') candidates.push(hm);
+      }
+    }
+    candidates.sort();
+    if (candidates.length) {
+      nextMorningPunchCache.set(cacheKey, candidates[0]);
+      return candidates[0];
+    }
+    return '';
+  };
+
+  const resolveNextDayMorningPunch = async (nik, workDate) => {
+    const localHit = findNextMorningLocal(nik, workDate);
+    if (localHit) return localHit;
+    const nextDate = shiftIsoDate(workDate, 1);
+    const nk = compactNik(nik);
+    const cacheKey = `${nk}|${nextDate}`;
+    if (nextMorningPunchCache.has(cacheKey)) return nextMorningPunchCache.get(cacheKey);
+    if (useLiveRpc) {
+      const fetched = await fetchNextDayMorningPunchMap(ctx.supabase, [nextDate], [nik]);
+      const hit = fetched.get(cacheKey) || '';
+      nextMorningPunchCache.set(cacheKey, hit);
+      return hit;
+    }
+    nextMorningPunchCache.set(cacheKey, '');
+    return '';
+  };
+
   const codeSelectOptsCache = new Map();
   const codeSelectOptionsHtml = selectedCode => {
-    const cleanSel = STAFF_ATTENDANCE_CODE_ORDER.includes(selectedCode) ? selectedCode : '';
+    const cleanSel = selectedCode === 'LEWAT_HARI'
+      ? 'LEWAT_HARI'
+      : (STAFF_ATTENDANCE_CODE_ORDER.includes(selectedCode) ? selectedCode : '');
     if (codeSelectOptsCache.has(cleanSel)) return codeSelectOptsCache.get(cleanSel);
     const promptOpt = !cleanSel ? '<option value="" selected disabled>-- Pilih Kode --</option>' : '';
     const html = promptOpt + STAFF_ATTENDANCE_CODE_ORDER.map(c =>
       `<option value="${c}" ${cleanSel === c ? 'selected' : ''}>${c} — ${esc(codebook[c] || c)}</option>`
-    ).join('');
+    ).join('') +
+      `<option value="LEWAT_HARI" ${cleanSel === 'LEWAT_HARI' ? 'selected' : ''}>Lewat Hari (Transaksi Hari Ini)</option>`;
     codeSelectOptsCache.set(cleanSel, html);
     return html;
   };
@@ -436,10 +489,15 @@ export async function renderStaffManagementView(host, ctx) {
   };
 
   const renderPunchEditorHtml = (nik, empName, dInfo, readOnly, pendingOverride = null) => {
+    const isLewatHari = pendingOverride
+      ? pendingOverride.code === 'LEWAT_HARI'
+      : Boolean(dInfo?.isLewatHari);
     const uploadedIn = normalizeTime24Hm(dInfo?.uploaded_check_in || '') || String(dInfo?.uploaded_check_in || '').slice(0, 5);
     const uploadedOut = normalizeTime24Hm(dInfo?.uploaded_check_out || '') || String(dInfo?.uploaded_check_out || '').slice(0, 5);
     const rawIn = uploadedIn || (pendingOverride ? pendingOverride.rawIn : String(dInfo?.check_in || '').slice(0, 5));
-    const rawOut = uploadedOut || (pendingOverride ? pendingOverride.rawOut : String(dInfo?.check_out || '').slice(0, 5));
+    const rawOut = pendingOverride
+      ? (isLewatHari ? pendingOverride.rawOut : (uploadedOut || pendingOverride.rawOut))
+      : (isLewatHari ? (String(dInfo?.check_out || '').slice(0, 5) || uploadedOut) : (uploadedOut || String(dInfo?.check_out || '').slice(0, 5)));
     const inVal = normalizeTime24Hm(rawIn) || String(rawIn || '').slice(0, 5);
     const outVal = normalizeTime24Hm(rawOut) || String(rawOut || '').slice(0, 5);
     const effCode = String(pendingOverride?.code || dInfo?.code || '').toUpperCase();
@@ -447,12 +505,12 @@ export async function renderStaffManagementView(host, ctx) {
     const inMissing = !skipMissingHighlight && !inVal;
     const outMissing = !skipMissingHighlight && !outVal;
     const inLocked = Boolean(readOnly || uploadedIn);
-    const outLocked = Boolean(readOnly || uploadedOut);
+    const outLocked = Boolean(readOnly || (!isLewatHari && uploadedOut));
     return `
       <div class="ops-rev-time-pair">
         <input type="text" inputmode="numeric" maxlength="5" placeholder="HH:mm" autocomplete="off" class="input ops-rev-in ${inMissing ? 'is-missing' : ''} ${inLocked ? 'is-locked-punch' : ''}" data-nik="${esc(nik)}" value="${esc(inVal)}" ${inLocked ? 'disabled' : ''} title="${uploadedIn ? 'Jam Masuk dari Upload Attendance (Terkunci)' : 'Jam Masuk 24 Jam (HH:mm)'}" aria-label="Jam Masuk ${esc(empName)}">
         <span class="ops-rev-time-sep">–</span>
-        <input type="text" inputmode="numeric" maxlength="5" placeholder="HH:mm" autocomplete="off" class="input ops-rev-out ${outMissing ? 'is-missing' : ''} ${outLocked ? 'is-locked-punch' : ''}" data-nik="${esc(nik)}" value="${esc(outVal)}" ${outLocked ? 'disabled' : ''} title="${uploadedOut ? 'Jam Pulang dari Upload Attendance (Terkunci)' : 'Jam Pulang 24 Jam (HH:mm)'}" aria-label="Jam Pulang ${esc(empName)}">
+        <input type="text" inputmode="numeric" maxlength="5" placeholder="HH:mm" autocomplete="off" class="input ops-rev-out ${outMissing ? 'is-missing' : ''} ${outLocked ? 'is-locked-punch' : ''}" data-nik="${esc(nik)}" value="${esc(outVal)}" ${outLocked ? 'disabled' : ''} title="${isLewatHari ? 'Jam Keluar Pagi H+1 (Boleh edit manual)' : (uploadedOut ? 'Jam Pulang dari Upload Attendance (Terkunci)' : 'Jam Pulang 24 Jam (HH:mm)')}" aria-label="Jam Pulang ${esc(empName)}">
       </div>
       ${dInfo?.ruleFlags?.length ? `<div class="ops-meta-line">Aturan: ${esc(dInfo.ruleFlags.join(' + '))}</div>` : ''}
     `;
@@ -498,7 +556,8 @@ export async function renderStaffManagementView(host, ctx) {
     const dayRec = dayLookup[compactNik(row.employee_no)]?.[selDate] || selDay;
     const selOv = mealOvMap.get(`${compactNik(row.employee_no)}|${selDate}`);
     const pendingOv = pendingEditsByKey.get(`${compactNik(row.employee_no)}|${selDate}`) || null;
-    const effectiveCode = pendingOv ? pendingOv.code : selDay.code;
+    const isRowLewatHari = Boolean(dayRec.isLewatHari || selDay.isLewatHari);
+    const effectiveCode = pendingOv ? pendingOv.code : (isRowLewatHari ? 'LEWAT_HARI' : selDay.code);
     const effectiveMealMode = pendingOv ? pendingOv.mealMode : (selOv ? (selOv.eligible ? 'allow' : 'deny') : (dayRec.mealMode || 'auto'));
     const effectiveNote = pendingOv ? pendingOv.note : (selOv?.reason || dayRec.mealReason || selDay.review_reason || '');
     const rowReadOnly = Boolean(selDay.is_confirmed && !isSuperAdmin);
@@ -662,7 +721,7 @@ export async function renderStaffManagementView(host, ctx) {
     searchTimer = setTimeout(() => paintStaffRowsOnly(), 100);
   });
 
-  const inferCodeFromTimes = (nik, workDate, rawIn, rawOut) => {
+  const inferCodeFromTimes = (nik, workDate, rawIn, rawOut, { isOvernight = false } = {}) => {
     const nk = compactNik(nik);
     const emp = empByNik.get(nk) || summaryByNik.get(nk);
     if (!emp || !workDate || !rawIn || !rawOut) return '';
@@ -670,7 +729,7 @@ export async function renderStaffManagementView(host, ctx) {
     if (isReholzEmployeeRecord(emp, ev) && isReholzKetOntime(ev)) return 'H';
     const schedule = resolveStaffWorkSchedule(emp, workDate, state.settings);
     const arr = evaluateStaffArrivalStatus({ checkInTime: rawIn, scheduleStart: schedule.startTime, settings: state.settings });
-    const dep = evaluateStaffDepartureStatus({ checkOutTime: rawOut, scheduleEnd: schedule.endTime, workDate, settings: state.settings });
+    const dep = evaluateStaffDepartureStatus({ checkOutTime: rawOut, scheduleEnd: schedule.endTime, workDate, isOvernight, settings: state.settings });
     if (arr?.isLate && dep?.isEarlyLeave) return attCfg.lateAndEarlyPriority === 'PA' ? 'PA' : 'T';
     if (arr?.isLate) return 'T';
     if (dep?.isEarlyLeave) return 'PA';
@@ -691,9 +750,11 @@ export async function renderStaffManagementView(host, ctx) {
     const dInfo = dayLookup[compactNik(nik)]?.[workDate] || {};
     const uploadedIn = normalizeTime24Hm(dInfo.uploaded_check_in || '') || String(dInfo.uploaded_check_in || '').slice(0, 5);
     const uploadedOut = normalizeTime24Hm(dInfo.uploaded_check_out || '') || String(dInfo.uploaded_check_out || '').slice(0, 5);
+    const isLewatHariCode = codeSel?.value === 'LEWAT_HARI';
+    const lockOutByUpload = Boolean(!isLewatHariCode && uploadedOut);
 
     const typedIn = uploadedIn || (inInp?.value?.trim() || '');
-    const typedOut = uploadedOut || (outInp?.value?.trim() || '');
+    const typedOut = lockOutByUpload ? uploadedOut : (outInp?.value?.trim() || '');
     const normIn = normalizeTime24Hm(typedIn);
     const normOut = normalizeTime24Hm(typedOut);
     if (commitTimeFormat) {
@@ -703,12 +764,12 @@ export async function renderStaffManagementView(host, ctx) {
       }
       if (outInp) {
         if (normOut) outInp.value = normOut;
-        outInp.classList.toggle('is-invalid-time', Boolean(!uploadedOut && typedOut && !normOut));
+        outInp.classList.toggle('is-invalid-time', Boolean(!lockOutByUpload && typedOut && !normOut));
       }
     }
 
     const rawIn = uploadedIn || normIn || typedIn;
-    const rawOut = uploadedOut || normOut || typedOut;
+    const rawOut = lockOutByUpload ? uploadedOut : (normOut || typedOut);
     if (codeSel && !codeSel.value && normIn && normOut) {
       const inferred = inferCodeFromTimes(nik, workDate, `${normIn}:00`, `${normOut}:00`);
       if (inferred) codeSel.value = inferred;
@@ -724,7 +785,7 @@ export async function renderStaffManagementView(host, ctx) {
 
     const origIn = String(dInfo.check_in || '').slice(0, 5);
     const origOut = String(dInfo.check_out || '').slice(0, 5);
-    const origCode = STAFF_ATTENDANCE_CODE_ORDER.includes(dInfo.code) ? dInfo.code : '';
+    const origCode = dInfo.isLewatHari ? 'LEWAT_HARI' : (STAFF_ATTENDANCE_CODE_ORDER.includes(dInfo.code) ? dInfo.code : '');
     const origMeal = dInfo.mealMode || 'auto';
     const origNote = String(dInfo.mealReason || '').trim();
 
@@ -738,7 +799,7 @@ export async function renderStaffManagementView(host, ctx) {
         workDate,
         rawIn,
         rawOut,
-        invalidTime: Boolean((!uploadedIn && typedIn && !normIn) || (!uploadedOut && typedOut && !normOut)),
+        invalidTime: Boolean((!uploadedIn && typedIn && !normIn) || (!lockOutByUpload && typedOut && !normOut)),
         code,
         mealMode,
         note
@@ -773,7 +834,8 @@ export async function renderStaffManagementView(host, ctx) {
     const dispName = empObj?.full_name || empObj?.employee_name || nik;
     tr.classList.toggle('is-dirty-row', Boolean(pendingOv));
     if (codeSel) {
-      codeSel.innerHTML = codeSelectOptionsHtml(pendingOv ? pendingOv.code : dInfo.code);
+      const selCode = pendingOv ? pendingOv.code : (dInfo.isLewatHari ? 'LEWAT_HARI' : dInfo.code);
+      codeSel.innerHTML = codeSelectOptionsHtml(selCode);
       codeSel.disabled = readOnly;
     }
     if (mealSel) {
@@ -793,7 +855,7 @@ export async function renderStaffManagementView(host, ctx) {
   };
 
   const staffTbody = host.querySelector('#ops-staff-tbody');
-  staffTbody?.addEventListener('change', e => {
+  staffTbody?.addEventListener('change', async e => {
     const sel = e.target.closest('.ops-rev-date');
     if (sel) {
       syncRowCellsForDate(sel.closest('tr'), sel.dataset.nik, sel.value);
@@ -806,7 +868,40 @@ export async function renderStaffManagementView(host, ctx) {
       return;
     }
 
-    const rowInput = e.target.closest('.ops-rev-code, .ops-rev-meal, .ops-rev-note');
+    const codeSel = e.target.closest('.ops-rev-code');
+    if (codeSel) {
+      const tr = codeSel.closest('tr');
+      const nik = tr?.dataset.staffNik || '';
+      const workDate = tr?.querySelector('.ops-rev-date')?.value || '';
+      const nk = compactNik(nik);
+      const dInfo = dayLookup[nk]?.[workDate] || {};
+      const readOnly = Boolean(dInfo.is_confirmed && !isSuperAdmin);
+      const outInp = tr?.querySelector('.ops-rev-out');
+      const uploadedOut = normalizeTime24Hm(dInfo.uploaded_check_out || '') || String(dInfo.uploaded_check_out || '').slice(0, 5);
+      if (outInp) {
+        if (codeSel.value === 'LEWAT_HARI') {
+          outInp.disabled = readOnly;
+          outInp.classList.remove('is-locked-punch');
+          outInp.title = 'Jam Keluar Pagi H+1 (Boleh edit manual)';
+          const morningOut = await resolveNextDayMorningPunch(nik, workDate);
+          if (morningOut) {
+            outInp.value = morningOut;
+          } else if (!dInfo.isLewatHari && (!outInp.value || outInp.value === uploadedOut)) {
+            outInp.value = '';
+          }
+        } else {
+          const outLocked = Boolean(readOnly || uploadedOut);
+          outInp.disabled = outLocked;
+          outInp.classList.toggle('is-locked-punch', outLocked);
+          outInp.title = uploadedOut ? 'Jam Pulang dari Upload Attendance (Terkunci)' : 'Jam Pulang 24 Jam (HH:mm)';
+          if (uploadedOut) outInp.value = uploadedOut;
+        }
+      }
+      captureRowEditState(tr);
+      return;
+    }
+
+    const rowInput = e.target.closest('.ops-rev-meal, .ops-rev-note');
     if (rowInput) {
       captureRowEditState(rowInput.closest('tr'));
     }
@@ -826,7 +921,7 @@ export async function renderStaffManagementView(host, ctx) {
     if (noteInp) captureRowEditState(noteInp.closest('tr'));
   });
 
-  const updateRowSummaryState = ({ nik, workDate, nextCode, checkIn, checkOut, isConfirmed, mealRow, reasonText }) => {
+  const updateRowSummaryState = ({ nik, workDate, nextCode, checkIn, checkOut, isConfirmed, isLewatHari, mealRow, reasonText }) => {
     const nk = compactNik(nik);
     for (const memoKey of priorityDayMemo.keys()) {
       if (memoKey.startsWith(`${nk}|`)) priorityDayMemo.delete(memoKey);
@@ -839,6 +934,10 @@ export async function renderStaffManagementView(host, ctx) {
         if (checkIn !== undefined) dayObj.check_in = checkIn;
         if (checkOut !== undefined) dayObj.check_out = checkOut;
         dayObj.is_confirmed = isConfirmed;
+        if (typeof isLewatHari === 'boolean') {
+          dayObj.isLewatHari = isLewatHari;
+          dayObj.isOvernight = isLewatHari;
+        }
         dayObj.review_reason = reasonText;
       }
     }
@@ -847,6 +946,9 @@ export async function renderStaffManagementView(host, ctx) {
       if (checkIn !== undefined) dayLookup[nk][workDate].check_in = checkIn;
       if (checkOut !== undefined) dayLookup[nk][workDate].check_out = checkOut;
       dayLookup[nk][workDate].is_confirmed = isConfirmed;
+      if (typeof isLewatHari === 'boolean') {
+        dayLookup[nk][workDate].isLewatHari = isLewatHari;
+      }
       dayLookup[nk][workDate].mealMode = mealRow ? (mealRow.eligible ? 'allow' : 'deny') : 'auto';
       dayLookup[nk][workDate].mealReason = mealRow?.reason || reasonText;
     }
@@ -998,10 +1100,11 @@ export async function renderStaffManagementView(host, ctx) {
         continue;
       }
       const dInfo = dayLookup[nk]?.[entry.workDate] || {};
+      const isLewatHariEntry = entry.code === 'LEWAT_HARI';
       const lockedIn = normalizeTime24Hm(dInfo.uploaded_check_in || '') || String(dInfo.uploaded_check_in || '').slice(0, 5);
       const lockedOut = normalizeTime24Hm(dInfo.uploaded_check_out || '') || String(dInfo.uploaded_check_out || '').slice(0, 5);
       const effInRaw = lockedIn || entry.rawIn;
-      const effOutRaw = lockedOut || entry.rawOut;
+      const effOutRaw = isLewatHariEntry ? entry.rawOut : (lockedOut || entry.rawOut);
       const normIn = effInRaw ? normalizeTime24Hm(effInRaw) : '';
       const normOut = effOutRaw ? normalizeTime24Hm(effOutRaw) : '';
       if ((effInRaw && !normIn) || (effOutRaw && !normOut)) {
@@ -1010,9 +1113,20 @@ export async function renderStaffManagementView(host, ctx) {
       }
       const manualIn = normIn ? `${normIn}:00` : '';
       const manualOut = normOut ? `${normOut}:00` : '';
-      let finalCode = normalizeStaffAttendanceCode(entry.code || '');
-      if (!STAFF_ATTENDANCE_CODE_ORDER.includes(finalCode) && manualIn && manualOut) {
-        finalCode = inferCodeFromTimes(entry.nik, entry.workDate, manualIn, manualOut) || 'H';
+      let finalCode = '';
+      if (isLewatHariEntry) {
+        if (!manualOut) {
+          invalidNames.push(`${dispName} (${formatDmyDash(entry.workDate)} — isi jam keluar H+1)`);
+          continue;
+        }
+        finalCode = manualIn
+          ? (inferCodeFromTimes(entry.nik, entry.workDate, manualIn, manualOut, { isOvernight: true }) || 'H')
+          : 'H';
+      } else {
+        finalCode = normalizeStaffAttendanceCode(entry.code || '');
+        if (!STAFF_ATTENDANCE_CODE_ORDER.includes(finalCode) && manualIn && manualOut) {
+          finalCode = inferCodeFromTimes(entry.nik, entry.workDate, manualIn, manualOut) || 'H';
+        }
       }
       if (!entry.workDate || !STAFF_ATTENDANCE_CODE_ORDER.includes(finalCode)) {
         invalidNames.push(`${dispName} (${formatDmyDash(entry.workDate)})`);
@@ -1029,6 +1143,12 @@ export async function renderStaffManagementView(host, ctx) {
         });
       }
 
+      const cleanNote = String(entry.note || '').trim();
+      const baseReason = cleanNote || `Penyesuaian HR (${finalCode})`;
+      const revReason = isLewatHariEntry
+        ? (isLewatHariReason(baseReason) ? baseReason : `${LEWAT_HARI_TAG} ${baseReason}`)
+        : baseReason.replace(/\[LEWAT_HARI\]\s*/gi, '').trim();
+
       const rev = {
         id: `rev-${compactNik(entry.nik)}-${entry.workDate}`,
         period_key: getStaffPayrollPeriodKeyForDate(entry.workDate, state.settings),
@@ -1037,7 +1157,7 @@ export async function renderStaffManagementView(host, ctx) {
         final_code: finalCode,
         check_in_time: manualIn || '',
         check_out_time: manualOut || '',
-        reason: entry.note || `Penyesuaian HR (${finalCode})`,
+        reason: revReason,
         is_confirmed: true,
         confirmed_by: ctx.profile?.username || 'ADMIN',
         confirmed_at: new Date().toISOString()
@@ -1052,13 +1172,13 @@ export async function renderStaffManagementView(host, ctx) {
             employee_name: dispName,
             work_date: entry.workDate,
             eligible: entry.mealMode === 'allow',
-            reason: entry.note || (entry.mealMode === 'allow' ? 'Adjust Manual: Dapat' : 'Adjust Manual: Tidak Dapat'),
+            reason: cleanNote || (entry.mealMode === 'allow' ? 'Adjust Manual: Dapat' : 'Adjust Manual: Tidak Dapat'),
             updated_at: new Date().toISOString()
           };
       if (mealRow) mealRowsToSave.push(mealRow);
       else mealRowsToDelete.push({ employee_no: entry.nik, work_date: entry.workDate });
 
-      normalizedEntries.push({ entry, rev, mealRow, manualIn, manualOut, finalCode });
+      normalizedEntries.push({ entry, rev, mealRow, manualIn, manualOut, finalCode, isLewatHariEntry });
     }
 
     if (invalidNames.length) {
@@ -1125,7 +1245,7 @@ export async function renderStaffManagementView(host, ctx) {
     }
 
     for (const item of normalizedEntries) {
-      const { entry, rev, mealRow, manualIn, manualOut, finalCode } = item;
+      const { entry, rev, mealRow, manualIn, manualOut, finalCode, isLewatHariEntry } = item;
       const nk = compactNik(entry.nik);
       const idx = state.staffReviews.findIndex(r => compactNik(r.employee_no) === nk && r.work_date === entry.workDate);
       if (idx >= 0) state.staffReviews[idx] = rev;
@@ -1143,6 +1263,7 @@ export async function renderStaffManagementView(host, ctx) {
         checkIn: manualIn,
         checkOut: manualOut,
         isConfirmed: true,
+        isLewatHari: Boolean(isLewatHariEntry),
         mealRow,
         reasonText: rev.reason
       });
@@ -1649,7 +1770,7 @@ export async function renderStaffReportsView(host, ctx) {
         );
         const bgCls = isYellowDay ? sunCls : '';
         const codeCls = STAFF_CODE_CLASS_MAP[disp] || 'stf-code-muted';
-        dayCells += `<td class="${bgCls} ${codeCls}" title="${esc(d.work_date)} · ${esc(disp || 'Belum diisi')}">${esc(disp || '-')}</td>`;
+        dayCells += `<td class="${bgCls} ${codeCls}" title="${esc(formatDmyFast(d.work_date))} · ${esc(disp || 'Belum diisi')}">${esc(disp || '-')}</td>`;
       }
       let totCells = '';
       for (let j = 0; j < totalCols.length; j++) {
@@ -1880,7 +2001,7 @@ export async function renderStaffReportsView(host, ctx) {
             <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">DEPARTEMEN</span>: ${esc(deptObj.department)}</div>
           </div>
           ${buildStaffMealDeptPrintBlockHtml(deptObj, mCtx.mealRep.window.dayMeta, { showDeptHeader: false, settings: state.settings })}
-          ${renderTwoSignatoriesHtml(stfSig, loc, mCtx.mealRep.window.endDate)}
+          ${renderTwoSignatoriesHtml(stfSig, loc, formatDmyDash(mCtx.mealRep.window.endDate))}
         </div>
       `;
     };

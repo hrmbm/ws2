@@ -7,6 +7,7 @@ import {
   STAFF_ATTENDANCE_CODE_ORDER,
   DEFAULT_STAFF_CODEBOOK,
   normalizeOpsSettings,
+  calculateEkstraMeal,
   calculateEkstraMealUnits
 } from '../ops-settings-logic.js?v=20261124-hrga-workspace-22';
 import {
@@ -21,6 +22,10 @@ import {
   normalizeUuidOrNull,
   reconcileAnnualLeaveRecords,
   processStaffAttendancePeriod,
+  computeStaffDayOvertimeHours,
+  evaluateStaffArrivalStatus,
+  evaluateStaffDepartureStatus,
+  resolveStaffDayMealEligibility,
   countPendingStaffForSelectedDate
 } from '../attendance-logic.js?v=20261124-hrga-workspace-22';
 import {
@@ -44,7 +49,10 @@ import {
   normalizeHrmsConnectorConfig
 } from '../hrms-sync-logic.js?v=20261124-hrga-workspace-22';
 import {
+  PA_EVALUATOR_MAPPINGS_KEY,
+  DEMO_PA_EVALUATOR_MAPPINGS_KEY,
   normalizeMonthlyRecapList,
+  normalizePaEvaluatorMappings,
   buildPaRecordSummary
 } from '../pa-logic.js?v=20261124-hrga-workspace-22';
 
@@ -119,6 +127,7 @@ export const STATIONERY_DEPTS_KEY = 'hrga_atk_departments_v1';
 export const STATIONERY_MATERIAL_META_KEY = 'hrga_atk_material_meta_v1';
 export const STAFF_MONTHLY_RECAPS_KEY = 'hrga_staff_monthly_recaps_v1';
 export const PA_RECORDS_SETTINGS_KEY = 'hrga_pa_records_v1';
+export { PA_EVALUATOR_MAPPINGS_KEY, DEMO_PA_EVALUATOR_MAPPINGS_KEY };
 export const ATK_STOCK_CLEANUP_KEY = 'hrga_atk_stock_reset_v22';
 export const OPS_STATE_IDB_KEY = 'ops_state_snapshot';
 export const OPS_STATE_TTL_MS = 120000;
@@ -226,14 +235,21 @@ export function scheduleOpsStateIdbPersist(state) {
 
 const STAFF_RPC_TTL_MS = 180000;
 const STAFF_RPC_SWR_MAX_MS = 600000;
+export const LEWAT_HARI_TAG = '[LEWAT_HARI]';
+export function isLewatHariReason(reason = '') {
+  return /\[LEWAT_HARI\]/i.test(String(reason || ''));
+}
+
 const staffCompRpcStore = new Map();
 const staffCompInflight = new Map();
 const staffMealRpcStore = new Map();
 const staffMealInflight = new Map();
+const lewatHariMapCache = new Map();
 
 export function invalidateStaffRpcCaches() {
   staffCompRpcStore.clear();
   staffMealRpcStore.clear();
+  lewatHariMapCache.clear();
   bumpOpsDataRevision();
 }
 
@@ -244,12 +260,72 @@ export function invalidateStaffReportAndMealCaches() {
     }
   }
   staffMealRpcStore.clear();
+  lewatHariMapCache.clear();
   bumpOpsDataRevision();
+}
+
+export async function loadLewatHariReviewsMap(sb, startDate, endDate, { force = false } = {}) {
+  const out = new Map();
+  if (!sb || typeof sb.from !== 'function' || !startDate || !endDate) return out;
+  const cacheKey = `${startDate}|${endDate}`;
+  const cached = lewatHariMapCache.get(cacheKey);
+  if (!force && cached && Date.now() - cached.at < STAFF_RPC_TTL_MS) {
+    return cached.data;
+  }
+  try {
+    const query = sb
+      .from('staff_attendance_reviews')
+      .select('employee_no, work_date, final_code, check_in_time, check_out_time, reason, is_confirmed')
+      .gte('work_date', startDate)
+      .lte('work_date', endDate)
+      .ilike('reason', `%${LEWAT_HARI_TAG}%`);
+    const res = await Promise.resolve(query).then(r => r, () => null);
+    if (!res?.error && Array.isArray(res?.data)) {
+      for (const row of res.data) {
+        if (!row?.employee_no || !row?.work_date) continue;
+        out.set(`${compactNik(row.employee_no)}|${String(row.work_date).slice(0, 10)}`, row);
+      }
+      lewatHariMapCache.set(cacheKey, { data: out, at: Date.now() });
+    }
+  } catch {}
+  return out;
+}
+
+export async function fetchNextDayMorningPunchMap(sb, nextDates = [], employeeNos = []) {
+  const out = new Map();
+  if (!sb || typeof sb.from !== 'function') return out;
+  const cleanDates = [...new Set((Array.isArray(nextDates) ? nextDates : [nextDates]).map(d => String(d || '').slice(0, 10)).filter(Boolean))];
+  if (!cleanDates.length) return out;
+  try {
+    let q = sb
+      .from('attendance_raw_events')
+      .select('employee_no, work_date, check_in, check_out, source_type')
+      .in('work_date', cleanDates);
+    const cleanNiks = [...new Set((Array.isArray(employeeNos) ? employeeNos : []).map(x => String(x || '').trim()).filter(Boolean))];
+    if (cleanNiks.length && cleanNiks.length <= 50) {
+      q = q.in('employee_no', cleanNiks);
+    }
+    const res = await Promise.resolve(q).then(r => r, () => null);
+    if (!res?.error && Array.isArray(res?.data)) {
+      for (const ev of res.data) {
+        if (!ev?.employee_no || !ev?.work_date) continue;
+        const times = [String(ev.check_in || '').trim(), String(ev.check_out || '').trim()]
+          .map(t => t.slice(0, 8))
+          .filter(t => /^\d{2}:\d{2}/.test(t) && t < '12:00:00')
+          .sort();
+        if (!times.length) continue;
+        const k = `${compactNik(ev.employee_no)}|${String(ev.work_date).slice(0, 10)}`;
+        const prev = out.get(k);
+        if (!prev || times[0] < prev) out.set(k, times[0].slice(0, 5));
+      }
+    }
+  } catch {}
+  return out;
 }
 
 const UTC_DAY_SHORT = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
-export function hydrateStaffComputedRpcPayload(data) {
+export function hydrateStaffComputedRpcPayload(data, settings = null, lewatHariMap = null) {
   if (!data || typeof data !== 'object' || !Array.isArray(data.summaries)) return data;
   const win = data.window && typeof data.window === 'object' ? data.window : {};
   const holidaySet = new Set(Array.isArray(win.holidayDates) ? win.holidayDates : []);
@@ -299,6 +375,7 @@ export function hydrateStaffComputedRpcPayload(data) {
 
   for (const s of data.summaries) {
     if (!s || !Array.isArray(s.days)) continue;
+    const nk = compactNik(s.employee_no || '');
     for (const d of s.days) {
       if (!d || typeof d !== 'object') continue;
       const iso = String(d.work_date || '');
@@ -337,14 +414,25 @@ export function hydrateStaffComputedRpcPayload(data) {
       if (!('getsMealAllowance' in d)) d.getsMealAllowance = false;
       if (!('mealOverridden' in d)) d.mealOverridden = false;
       if (!('mealReason' in d)) d.mealReason = '';
+
+      const lhRev = lewatHariMap instanceof Map ? lewatHariMap.get(`${nk}|${iso}`) : null;
+      const isLh = Boolean(d.isLewatHari || d.isOvernight || isLewatHariReason(d.review_reason) || lhRev);
+      if (lhRev) {
+        if (lhRev.check_out_time) d.check_out = String(lhRev.check_out_time).slice(0, 8);
+        if (lhRev.check_in_time && !d.check_in) d.check_in = String(lhRev.check_in_time).slice(0, 8);
+        if (lhRev.reason) d.review_reason = lhRev.reason;
+      }
+      d.isLewatHari = isLh;
+      d.isOvernight = isLh;
     }
   }
   return data;
 }
 
-export function hydrateStaffMealRpcPayload(data, settings = null) {
+export function hydrateStaffMealRpcPayload(data, settings = null, lewatHariMap = null) {
   if (!data || typeof data !== 'object' || !Array.isArray(data.rows)) return data;
-  const effSettings = settings || getCachedOpsSettings();
+  const effSettings = normalizeOpsSettings(settings || getCachedOpsSettings());
+  const attCfg = effSettings.attendance;
   const win = data.window && typeof data.window === 'object' ? data.window : {};
   const holidaySet = new Set(Array.isArray(win.holidayDates) ? win.holidayDates : []);
   const dayMetaByDate = new Map();
@@ -370,16 +458,32 @@ export function hydrateStaffMealRpcPayload(data, settings = null) {
     }
   }
 
-  const removedByDate = new Map();
-  let grandRemovedEligible = 0;
-  let grandRemovedAmount = 0;
-  let grandRemovedEkstra = 0;
+  const dailyBuckets = new Map();
+  let grandEligibleDays = 0;
+  let grandAmount = 0;
+  let grandEkstra = 0;
+  let grandCombined = 0;
+
+  const nonWorkingCodes = new Set(['S', 'I', 'A', 'CT', 'CI', 'PC', 'DS', 'L', 'OFF']);
 
   for (const r of data.rows) {
     if (!r || typeof r !== 'object') continue;
-    let rowRemovedEligible = 0;
-    let rowRemovedAmount = 0;
-    let rowRemovedEkstra = 0;
+    const nk = compactNik(r.employee_no || '');
+    const rNameKey = normKey(r.employee_name || '');
+    const mealEx = Array.isArray(attCfg.mealExceptions)
+      ? attCfg.mealExceptions.find(x =>
+          (nk && x.employee_no && compactNik(x.employee_no) === nk) ||
+          (rNameKey && x.full_name && normKey(x.full_name) === rNameKey)
+        ) || null
+      : null;
+    const isReholzSby = attCfg.exemptReholzSurabayaFromMeal !== false &&
+      /REHOLZ|RADIN/i.test(String(r.company_entity || r.department || '')) &&
+      /SURABAYA/i.test(String(r.home_base || ''));
+    const exBlocksEkstra = mealEx ? (mealEx.mode === 'none' && !mealEx.includeEkstraMeal) : isReholzSby;
+
+    let empEligible = 0;
+    let empAmount = 0;
+    let empEkstra = 0;
 
     if (Array.isArray(r.days)) {
       for (const d of r.days) {
@@ -394,23 +498,33 @@ export function hydrateStaffMealRpcPayload(data, settings = null) {
             dayNum: Number(iso.slice(8, 10) || 0),
             monthNum: Number(iso.slice(5, 7) || 0),
             dayShort: UTC_DAY_SHORT[dow],
+            dow,
             isSunday: dow === 0,
             isHoliday: holidaySet.has(iso),
             isOffDay: dow === 0 || holidaySet.has(iso)
           };
           dayMetaByDate.set(iso, m);
         }
+        const dt = iso ? new Date(`${iso}T00:00:00Z`) : null;
+        const dow = m?.dow ?? d.dow ?? (dt && !Number.isNaN(dt.getTime()) ? dt.getUTCDay() : 1);
         if (!('dayNum' in d)) d.dayNum = m?.dayNum ?? Number(iso.slice(8, 10) || 0);
         if (!('monthNum' in d)) d.monthNum = m?.monthNum ?? Number(iso.slice(5, 7) || 0);
-        if (!('dayShort' in d)) d.dayShort = m?.dayShort ?? '';
+        if (!('dayShort' in d)) d.dayShort = m?.dayShort ?? UTC_DAY_SHORT[dow];
         if (!('check_in' in d)) d.check_in = '';
         if (!('check_out' in d)) d.check_out = '';
         if (!('reason' in d)) d.reason = '';
         if (!('overtimeHours' in d)) d.overtimeHours = 0;
 
-        const prevEligible = Boolean(d.eligible);
-        const prevAmt = Math.round(Number(d.amount ?? d.mealAmount ?? 0));
-        const prevEks = Math.round(Number(d.ekstraMealAmount ?? d.overtimeMealAmount ?? 0));
+        const lhRev = lewatHariMap instanceof Map ? lewatHariMap.get(`${nk}|${iso}`) : null;
+        const isLewatHari = Boolean(d.isLewatHari || d.isOvernight || isLewatHariReason(d.reason || d.review_reason) || lhRev);
+        if (lhRev) {
+          if (lhRev.check_out_time) d.check_out = String(lhRev.check_out_time).slice(0, 8);
+          if (lhRev.check_in_time && !d.check_in) d.check_in = String(lhRev.check_in_time).slice(0, 8);
+          if (lhRev.reason) d.reason = lhRev.reason;
+        }
+        d.isLewatHari = isLewatHari;
+        d.isOvernight = isLewatHari;
+
         const codeUp = String(d.attCode || '').trim().toUpperCase();
         const isSun = Boolean(d.isSunday ?? m?.isSunday);
         const isHol = Boolean(d.isHoliday || m?.isHoliday || holidaySet.has(iso));
@@ -421,25 +535,6 @@ export function hydrateStaffMealRpcPayload(data, settings = null) {
         d.isOffDay = isOff;
 
         if (isOff) {
-          if (prevEligible) {
-            rowRemovedEligible += 1;
-            grandRemovedEligible += 1;
-          }
-          if (prevAmt > 0) {
-            rowRemovedAmount += prevAmt;
-            grandRemovedAmount += prevAmt;
-          }
-          if (prevEks > 0) {
-            rowRemovedEkstra += prevEks;
-            grandRemovedEkstra += prevEks;
-          }
-          if (iso && (prevEligible || prevAmt > 0 || prevEks > 0)) {
-            const cur = removedByDate.get(iso) || { eligible: 0, amount: 0, ekstra: 0 };
-            cur.eligible += prevEligible ? 1 : 0;
-            cur.amount += prevAmt;
-            cur.ekstra += prevEks;
-            removedByDate.set(iso, cur);
-          }
           d.eligible = false;
           d.amount = 0;
           d.mealAmount = 0;
@@ -451,57 +546,117 @@ export function hydrateStaffMealRpcPayload(data, settings = null) {
           d.attCode = 'OFF';
           d.reason = 'Libur';
         } else {
-          d.eligible = prevEligible;
+          let eligible = Boolean(d.eligible);
+          let amt = Math.round(Number(d.amount ?? d.mealAmount ?? 0));
+          const isAbsence = nonWorkingCodes.has(codeUp);
+          const hasCompletePunch = attCfg.mealRequireCheckout === false
+            ? Boolean(d.check_in || d.check_out)
+            : Boolean(d.check_in && d.check_out);
+
+          // For overnight [LEWAT_HARI] edits where SQL may have treated early morning check_out as PA/forfeit, recalculate meal eligibility safely
+          if (isLewatHari && !isAbsence && hasCompletePunch && !exBlocksEkstra && !eligible) {
+            const synthEmp = {
+              employee_no: r.employee_no,
+              full_name: r.employee_name,
+              department: r.department,
+              home_base: r.home_base,
+              company_entity: r.company_entity
+            };
+            const arrEval = evaluateStaffArrivalStatus({ checkInTime: d.check_in, scheduleStart: d.scheduleStart || '07:30', settings: effSettings });
+            const depEval = evaluateStaffDepartureStatus({ checkOutTime: d.check_out, scheduleEnd: d.scheduleEnd || (dow === 6 ? '12:00' : '17:00'), workDate: iso, isOvernight: true, settings: effSettings });
+            const resolved = resolveStaffDayMealEligibility({
+              employee: synthEmp,
+              workDate: iso,
+              dow,
+              isOffDay: false,
+              attCode: codeUp || 'H',
+              checkIn: d.check_in,
+              checkOut: d.check_out,
+              arrivalEval: arrEval,
+              departureEval: depEval,
+              settings: effSettings
+            });
+            eligible = Boolean(resolved.eligible);
+            amt = Math.round(Number(resolved.amount || 0));
+          }
+
+          let otHours = 0;
+          let eksAmt = 0;
+          if (!isAbsence && hasCompletePunch) {
+            if (d.check_in && d.check_out) {
+              otHours = computeStaffDayOvertimeHours({
+                isOffDay: false,
+                isSaturday: dow === 6,
+                checkIn: d.check_in,
+                checkOut: d.check_out,
+                scheduleEnd: d.scheduleEnd || (dow === 6 ? '12:00' : '17:00'),
+                isOvernight: isLewatHari,
+                settings: effSettings
+              });
+            } else {
+              otHours = Number(d.overtimeHours || 0);
+            }
+            if (!exBlocksEkstra && attCfg.ekstraMealEnabled !== false) {
+              eksAmt = calculateEkstraMeal(otHours, effSettings);
+            }
+          }
+
+          d.eligible = eligible;
           d.attCode = String(d.attCode || '') || '-';
-          d.amount = prevAmt;
-          d.mealAmount = prevAmt;
-          d.ekstraMealAmount = prevEks;
-          d.overtimeMealAmount = prevEks;
-          d.combinedAmount = prevAmt + prevEks;
+          d.amount = amt;
+          d.mealAmount = amt;
+          d.overtimeHours = otHours;
+          d.ekstraMealAmount = eksAmt;
+          d.overtimeMealAmount = eksAmt;
+          d.combinedAmount = amt + eksAmt;
           d.ekstraUnits = calculateEkstraMealUnits(d, effSettings);
+
+          if (eligible) empEligible += 1;
+          empAmount += amt;
+          empEkstra += eksAmt;
+
+          if (iso) {
+            const b = dailyBuckets.get(iso) || { eligibleCount: 0, totalAmount: 0, ekstraMealCount: 0, totalEkstraMealAmount: 0, totalCombinedAmount: 0 };
+            if (eligible) b.eligibleCount += 1;
+            b.totalAmount += amt;
+            if (eksAmt > 0) b.ekstraMealCount += 1;
+            b.totalEkstraMealAmount += eksAmt;
+            b.totalCombinedAmount += amt + eksAmt;
+            dailyBuckets.set(iso, b);
+          }
         }
       }
+
+      r.totalEligibleDays = empEligible;
+      r.totalAmount = empAmount;
+      r.totalMealAmount = empAmount;
+      r.totalEkstraMealAmount = empEkstra;
+      r.totalOvertimeMealAmount = empEkstra;
+      r.totalCombinedAmount = empAmount + empEkstra;
     }
 
-    const baseEligible = Number(r.totalEligibleDays || 0);
-    const baseAmt = Number(r.totalAmount ?? r.totalMealAmount ?? 0);
-    const baseEks = Number(r.totalEkstraMealAmount ?? r.totalOvertimeMealAmount ?? 0);
-    r.totalEligibleDays = Math.max(0, baseEligible - rowRemovedEligible);
-    r.totalAmount = Math.max(0, baseAmt - rowRemovedAmount);
-    r.totalMealAmount = r.totalAmount;
-    r.totalEkstraMealAmount = Math.max(0, baseEks - rowRemovedEkstra);
-    r.totalOvertimeMealAmount = r.totalEkstraMealAmount;
-    r.totalCombinedAmount = r.totalAmount + r.totalEkstraMealAmount;
+    grandEligibleDays += Number(r.totalEligibleDays || 0);
+    grandAmount += Number(r.totalAmount || 0);
+    grandEkstra += Number(r.totalEkstraMealAmount || 0);
+    grandCombined += Number(r.totalCombinedAmount ?? ((r.totalAmount || 0) + (r.totalEkstraMealAmount || 0)));
   }
 
   if (Array.isArray(data.dailyTotals)) {
     for (const dt of data.dailyTotals) {
       if (!dt || typeof dt !== 'object') continue;
-      const rm = removedByDate.get(String(dt.dateStr || ''));
-      if (rm) {
-        dt.eligibleCount = Math.max(0, Number(dt.eligibleCount || 0) - rm.eligible);
-        dt.totalAmount = Math.max(0, Number(dt.totalAmount || 0) - rm.amount);
-        dt.totalEkstraMealAmount = Math.max(0, Number(dt.totalEkstraMealAmount || 0) - rm.ekstra);
-        dt.totalCombinedAmount = dt.totalAmount + dt.totalEkstraMealAmount;
-      }
+      const b = dailyBuckets.get(String(dt.dateStr || '')) || { eligibleCount: 0, totalAmount: 0, ekstraMealCount: 0, totalEkstraMealAmount: 0, totalCombinedAmount: 0 };
+      dt.eligibleCount = b.eligibleCount;
+      dt.totalAmount = b.totalAmount;
+      dt.ekstraMealCount = b.ekstraMealCount;
+      dt.totalEkstraMealAmount = b.totalEkstraMealAmount;
+      dt.totalCombinedAmount = b.totalCombinedAmount;
     }
   }
 
-  if ('grandTotalEligibleDays' in data) {
-    data.grandTotalEligibleDays = Math.max(0, Number(data.grandTotalEligibleDays || 0) - grandRemovedEligible);
-  }
-  if ('grandTotalAmount' in data) {
-    data.grandTotalAmount = Math.max(0, Number(data.grandTotalAmount || 0) - grandRemovedAmount);
-  }
-  if ('grandTotalEkstraMealAmount' in data) {
-    data.grandTotalEkstraMealAmount = Math.max(0, Number(data.grandTotalEkstraMealAmount || 0) - grandRemovedEkstra);
-  }
-  if ('grandTotalCombinedAmount' in data) {
-    data.grandTotalCombinedAmount = Math.max(
-      0,
-      Number(data.grandTotalCombinedAmount || 0) - grandRemovedAmount - grandRemovedEkstra
-    );
-  }
+  if ('grandTotalEligibleDays' in data) data.grandTotalEligibleDays = grandEligibleDays;
+  if ('grandTotalAmount' in data) data.grandTotalAmount = grandAmount;
+  if ('grandTotalEkstraMealAmount' in data) data.grandTotalEkstraMealAmount = grandEkstra;
+  if ('grandTotalCombinedAmount' in data) data.grandTotalCombinedAmount = grandCombined;
   return data;
 }
 
@@ -539,7 +694,8 @@ export async function callStaffComputedRpc(sb, { startDate, endDate, entity = 'A
         });
       }
       if (!rpcRes?.error && rpcRes?.data && Array.isArray(rpcRes.data.summaries)) {
-        const hydrated = hydrateStaffComputedRpcPayload(rpcRes.data);
+        const lhMap = await loadLewatHariReviewsMap(sb, startDate, endDate, { force });
+        const hydrated = hydrateStaffComputedRpcPayload(rpcRes.data, getCachedOpsSettings(), lhMap);
         staffCompRpcStore.set(key, { data: hydrated, at: Date.now() });
         return hydrated;
       }
@@ -577,7 +733,10 @@ export async function callStaffMealRpc(sb, { anchorDate, entity = 'ALL', force =
         p_entity: normEntity
       });
       if (!rpcRes?.error && rpcRes?.data && Array.isArray(rpcRes.data.rows)) {
-        const hydrated = hydrateStaffMealRpcPayload(rpcRes.data, getCachedOpsSettings());
+        const winStart = rpcRes.data.window?.startDate || '';
+        const winEnd = rpcRes.data.window?.endDate || '';
+        const lhMap = winStart && winEnd ? await loadLewatHariReviewsMap(sb, winStart, winEnd, { force }) : null;
+        const hydrated = hydrateStaffMealRpcPayload(rpcRes.data, getCachedOpsSettings(), lhMap);
         staffMealRpcStore.set(key, { data: hydrated, at: Date.now() });
         return hydrated;
       }
@@ -1791,14 +1950,73 @@ export async function saveMonthlyAttendanceRecaps(ctx, rawRows = []) {
   return normalized;
 }
 
-export async function loadPerformanceAppraisals(ctx, { year = 2026 } = {}) {
+let paMappingsCache = null;
+let paMappingsCacheAt = 0;
+let paMappingsCacheMode = '';
+
+export function invalidatePaEvaluatorMappingsCache() {
+  paMappingsCache = null;
+  paMappingsCacheAt = 0;
+}
+
+export async function loadPaEvaluatorMappings(ctx, force = false) {
+  const mode = ctx?.isDemoMode || !ctx?.supabase ? 'demo' : 'live';
+  if (!force && paMappingsCache && paMappingsCacheMode === mode && Date.now() - paMappingsCacheAt < 60000) {
+    return paMappingsCache;
+  }
+  let raw = {};
+  if (mode === 'demo') {
+    try {
+      raw = JSON.parse(localStorage.getItem(DEMO_PA_EVALUATOR_MAPPINGS_KEY) || '{}');
+    } catch {
+      raw = {};
+    }
+  } else {
+    try {
+      const { data } = await ctx.supabase
+        .from('portal_settings')
+        .select('value')
+        .eq('key', PA_EVALUATOR_MAPPINGS_KEY)
+        .maybeSingle();
+      raw = data?.value || {};
+    } catch {
+      raw = {};
+    }
+  }
+  const normalized = normalizePaEvaluatorMappings(raw);
+  paMappingsCache = normalized;
+  paMappingsCacheAt = Date.now();
+  paMappingsCacheMode = mode;
+  return normalized;
+}
+
+export async function savePaEvaluatorMappings(ctx, rawMappings = {}) {
+  const normalized = normalizePaEvaluatorMappings(rawMappings);
+  const mode = ctx?.isDemoMode || !ctx?.supabase ? 'demo' : 'live';
+  if (mode === 'demo') {
+    try {
+      localStorage.setItem(DEMO_PA_EVALUATOR_MAPPINGS_KEY, JSON.stringify(normalized));
+    } catch {}
+  } else {
+    const { error } = await savePortalSettingsBatch(ctx.supabase, [
+      { key: PA_EVALUATOR_MAPPINGS_KEY, value: normalized }
+    ]);
+    if (error) throw error;
+  }
+  paMappingsCache = normalized;
+  paMappingsCacheAt = Date.now();
+  paMappingsCacheMode = mode;
+  return normalized;
+}
+
+export async function loadPerformanceAppraisals(ctx, { year = 2026, evaluatorMappings = null } = {}) {
   const numYear = Number(year) || 2026;
   if (ctx?.isDemoMode || !ctx?.supabase) {
     try {
       const raw = JSON.parse(localStorage.getItem(PA_RECORDS_SETTINGS_KEY) || '[]');
       return (Array.isArray(raw) ? raw : [])
         .filter(r => Number(r?.appraisal_year || 2026) === numYear)
-        .map(r => buildPaRecordSummary(r));
+        .map(r => buildPaRecordSummary(r, null, null, evaluatorMappings));
     } catch {
       return [];
     }
@@ -1845,7 +2063,7 @@ export async function loadPerformanceAppraisals(ctx, { year = 2026 } = {}) {
       }
     } catch {}
   }
-  return rows.map(r => buildPaRecordSummary(r));
+  return rows.map(r => buildPaRecordSummary(r, null, null, evaluatorMappings));
 }
 
 export async function savePerformanceAppraisal(ctx, rawRecord = {}) {

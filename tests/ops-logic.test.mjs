@@ -320,12 +320,17 @@ test('Attendance deduplication, late cutoff 07:30:59, Driver exemption, and conf
   assert.equal(dupBatch.duplicateCount, 4);
 
   const win = getStaffPayrollPeriodWindow('2026-11');
-  assert.equal(win.startDate, '2026-10-06');
-  assert.equal(win.endDate, '2026-11-05');
-  assert.equal(win.dates.length, 31);
+  assert.equal(win.startDate, '2026-11-06');
+  assert.equal(win.endDate, '2026-12-05');
+  assert.equal(win.dates.length, 30);
+
+  const winOct = getStaffPayrollPeriodWindow('2026-10');
+  assert.equal(winOct.startDate, '2026-10-06');
+  assert.equal(winOct.endDate, '2026-11-05');
+  assert.equal(winOct.dates.length, 31);
 
   const processed = processStaffAttendancePeriod({
-    periodKey: '2026-11',
+    periodKey: '2026-10',
     employees: emp,
     rawEvents: firstBatch.accepted,
     calendarDays: [{ cal_date: '2026-11-01', day_type: 'WEEKEND' }],
@@ -581,20 +586,21 @@ test('Driver eligibility (SIKUS excluded), period rules, overtime flooring/break
   const fauziP1 = payrollP1.summaryRows.find(r => r.employee_no === 'KT 190403');
   const sugengP1 = payrollP1.summaryRows.find(r => r.employee_no === 'KT 021010');
   assert.equal(fauziP1.bpjsDeduction, 0);
-  // 5h OT -> 2 blocks (2h + 2h) = 6,000 + 8,000 = 14,000 Ekstra Meal
-  assert.equal(fauziP1.ekstraMealPay, 14000);
-  assert.equal(fauziP1.grossPay, 147000 + 104000 + 14000 + 50000); // 315,000
-  assert.equal(fauziP1.netPay, 315000);
+  // 5h OT -> 2 blocks (2h + 2h) = 6,000 + 6,000 = 12,000 Ekstra Meal
+  assert.equal(fauziP1.ekstraMealPay, 12000);
+  assert.equal(fauziP1.grossPay, 147000 + 104000 + 12000 + 50000); // 313,000
+  assert.equal(fauziP1.netPay, 313000);
   assert.equal(sugengP1.overtimeHours, 10); // 19h - 8h = 11h OT -> >8 deduct 1h = 10h OT (Rp 234,000)
   assert.equal(sugengP1.overtimePay, 234000);
-  assert.equal(sugengP1.ekstraMealPay, 44000); // 10h OT -> 5 blocks = 6k + 8k + 3*10k
+  assert.equal(sugengP1.ekstraMealPay, 40000); // 10h OT -> 5 blocks = 6k + 6k + 8k + 10k + 10k
 
   // Ekstra Meal stepped brackets for all employees
   assert.equal(calculateEkstraMeal(1.5), 0);
   assert.equal(calculateEkstraMeal(2), 6000);
-  assert.equal(calculateEkstraMeal(4), 14000);
-  assert.equal(calculateEkstraMeal(6), 24000);
-  assert.equal(calculateEkstraMeal(8), 34000);
+  assert.equal(calculateEkstraMeal(4), 12000);
+  assert.equal(calculateEkstraMeal(6), 20000);
+  assert.equal(calculateEkstraMeal(8), 30000);
+  assert.equal(calculateEkstraMeal(10), 40000);
 
   // Summary gross MUST equal sum of Support + Indoor + Outdoor + Radin gross
   const deptGrossSum = ['Support', 'Indoor', 'Outdoor', 'Radin'].reduce((acc, sec) => acc + payrollP1.deptTotals[sec].grossPay, 0);
@@ -783,7 +789,7 @@ test('Staff PA (Pulang Awal) detection, 11-code Report Absensi totals, and Frida
   ];
 
   const attReport = processStaffAttendancePeriod({
-    periodKey: '2026-12', // 2026-11-06..2026-12-05 covers 2026-11-06..12
+    periodKey: '2026-11', // 2026-11-06..2026-12-05 covers 2026-11-06..12
     employees: [ajis],
     rawEvents: events,
     existingReviews: reviews,
@@ -830,7 +836,7 @@ test('Staff PA (Pulang Awal) detection, 11-code Report Absensi totals, and Frida
   assert.equal(satEligible.eligible, true);
   assert.equal(satEligible.amount, 7500);
 
-  // Staff overtime Ekstra Meal triggers when working >= 2h past scheduleEnd
+  // Staff overtime Ekstra Meal triggers when working >= 2h past anchor (17:00 weekday -> 6k/6k/8k/10k)
   const staffOtReport = processStaffMealAllowanceReport({
     anchorDateIso: '2026-11-06',
     employees: [ajis],
@@ -839,14 +845,14 @@ test('Staff PA (Pulang Awal) detection, 11-code Report Absensi totals, and Frida
     ]
   });
   const friDay = staffOtReport.rows[0].days.find(d => d.work_date === '2026-11-06');
-  assert.equal(friDay.ekstraMealAmount, 14000); // 4h10m OT -> 6000 + 8000
-  assert.equal(staffOtReport.rows[0].totalCombinedAmount, 24000);
+  assert.equal(friDay.ekstraMealAmount, 12000); // 4h10m OT -> 6000 + 6000
+  assert.equal(staffOtReport.rows[0].totalCombinedAmount, 22000);
 });
 
 test('Staff selected-date pending counter counts single date instead of full period, and Driver PDF uses Kekurangan Gaji Periode Lalu', () => {
   const sampleStaff = SEED_STAFF_SAMPLES.slice(0, 10);
   const processed = processStaffAttendancePeriod({
-    periodKey: '2026-11',
+    periodKey: '2026-10',
     employees: sampleStaff,
     rawEvents: [
       { employee_no: sampleStaff[0].employee_no, work_date: '2026-11-02', check_in: '07:20:00', check_out: '17:05:00' }
@@ -3224,47 +3230,67 @@ test('Phase 18.2: Audited Mon-Fri & Saturday Ekstra Meal intervals (19:00/21:00/
   const settings = DEFAULT_OPS_SETTINGS;
   const emp = { id: 'e-me', employee_no: 'ST 7777', full_name: 'STAFF AUDITED MEAL', department: 'HR GA', home_base: 'PASURUAN', employment_status: 'TETAP' };
 
-  // Mon-Fri and Saturday must share identical 17:00 Ekstra Meal anchor and brackets
-  for (const [dateStr, label] of [['2026-12-04', 'Jumat'], ['2026-12-05', 'Sabtu']]) {
-    const cases = [
-      ['15:00:00', 0],
-      ['17:00:00', 0],
-      ['18:59:00', 0],
-      ['19:00:00', 6000],
-      ['21:00:00', 14000],
-      ['23:00:00', 24000],
-      ['01:00:00', 34000],
-      ['03:00:00', 44000]
-    ];
-    for (const [checkOut, expectedEkstra] of cases) {
-      const ot = computeStaffDayOvertimeHours({
-        isOffDay: false,
-        isSaturday: dateStr === '2026-12-05',
-        checkIn: '07:25:00',
-        checkOut,
-        scheduleEnd: '17:00'
-      });
-      const got = calculateEkstraMeal(ot, settings);
-      assert.equal(got, expectedEkstra, `${label} checkout ${checkOut} (OT=${ot}h) expected ${expectedEkstra}, got ${got}`);
-    }
+  // Mon-Fri starts at 17:00 (19=6k, 21=12k, 23=20k, 01=30k, 03=40k)
+  for (const [checkOut, expectedEkstra] of [
+    ['15:00:00', 0],
+    ['17:00:00', 0],
+    ['18:59:00', 0],
+    ['19:00:00', 6000],
+    ['21:00:00', 12000],
+    ['23:00:00', 20000],
+    ['01:00:00', 30000],
+    ['03:00:00', 40000]
+  ]) {
+    const ot = computeStaffDayOvertimeHours({
+      isOffDay: false,
+      isSaturday: false,
+      checkIn: '07:25:00',
+      checkOut,
+      scheduleEnd: '17:00',
+      settings
+    });
+    const got = calculateEkstraMeal(ot, settings);
+    assert.equal(got, expectedEkstra, `Jumat checkout ${checkOut} (OT=${ot}h) expected ${expectedEkstra}, got ${got}`);
   }
 
-  // Full report check: Saturday >= 15:00 => 7,500 regular + 0 ekstra; Saturday 21:00 => 7,500 + 14,000 ekstra
+  // Saturday starts at 15:00 (17=6k, 19=12k, 21=20k, 23=30k, 01=40k)
+  for (const [checkOut, expectedEkstra] of [
+    ['15:00:00', 0],
+    ['16:59:00', 0],
+    ['17:00:00', 6000],
+    ['19:00:00', 12000],
+    ['21:00:00', 20000],
+    ['23:00:00', 30000],
+    ['01:00:00', 40000]
+  ]) {
+    const ot = computeStaffDayOvertimeHours({
+      isOffDay: false,
+      isSaturday: true,
+      checkIn: '07:25:00',
+      checkOut,
+      scheduleEnd: '12:00',
+      settings
+    });
+    const got = calculateEkstraMeal(ot, settings);
+    assert.equal(got, expectedEkstra, `Sabtu checkout ${checkOut} (OT=${ot}h) expected ${expectedEkstra}, got ${got}`);
+  }
+
+  // Full report check: Fri 19:00 => 10k + 6k; Sat 15:00 => 7.5k + 0
   const mealRep = processStaffMealAllowanceReport({
     anchorDateIso: '2026-12-04',
     employees: [emp],
     rawEvents: [
-      { employee_no: 'ST 7777', work_date: '2026-12-04', check_in: '07:25:00', check_out: '19:00:00' }, // Fri: 10k + 6k
-      { employee_no: 'ST 7777', work_date: '2026-12-05', check_in: '07:25:00', check_out: '15:00:00' }  // Sat: 7.5k + 0
+      { employee_no: 'ST 7777', work_date: '2026-12-04', check_in: '07:25:00', check_out: '19:00:00' },
+      { employee_no: 'ST 7777', work_date: '2026-12-05', check_in: '07:25:00', check_out: '15:00:00' }
     ],
     settings
   });
   assert.equal(mealRep.rows[0].totalAmount, 17500);
   assert.equal(mealRep.rows[0].totalEkstraMealAmount, 6000);
 
-  // Cutoff period resolver & focus date priority
-  assert.equal(getStaffPayrollPeriodKeyForDate('2026-12-09', settings), '2027-01');
-  assert.equal(getStaffPayrollPeriodKeyForDate('2026-12-05', settings), '2026-12');
+  // Cutoff period resolver: 6 Des 2026 - 5 Jan 2027 = Desember 2026 ('2026-12')
+  assert.equal(getStaffPayrollPeriodKeyForDate('2026-12-09', settings), '2026-12');
+  assert.equal(getStaffPayrollPeriodKeyForDate('2026-12-05', settings), '2026-11');
   assert.equal(shiftMonthKey('2027-01', -1), '2026-12');
   assert.equal(shiftMonthKey('2026-12', 1), '2027-01');
   assert.equal(resolveDefaultStaffFocusDate({
@@ -3447,7 +3473,7 @@ test('Phase 19: Fixed on-screen meal table sizing, incomplete-pair meal forfeit 
   const staffA = { id: 's-a', employee_no: 'ST 1001', full_name: 'BUDI STAFF', department: 'HR GA', home_base: 'PASURUAN', company_entity: 'MITRA', employment_status: 'TETAP' };
   const staffB = { id: 's-b', employee_no: 'ST 1002', full_name: 'CITRA STAFF', department: 'HR GA', home_base: 'PASURUAN', company_entity: 'MITRA', employment_status: 'TETAP' };
   const periodEval = processStaffAttendancePeriod({
-    periodKey: '2026-12',
+    periodKey: '2026-11',
     employees: [staffA, staffB],
     rawEvents: [
       { employee_no: 'ST 1001', work_date: '2026-12-04', check_in: '07:20:00', check_out: '', source_type: 'laporan_absensi_sync', source_status: 'H' },
@@ -3643,7 +3669,7 @@ test('Phase 20: Reholz vs Mitra meal dept separation & titles, Staff Attendance 
     reason: 'Tap pulang manual HR'
   }];
   const periodWithPunchFix = processStaffAttendancePeriod({
-    periodKey: '2026-12',
+    periodKey: '2026-11',
     employees: [incompleteEmp],
     rawEvents: [{ employee_no: 'ST 3001', work_date: '2026-12-04', check_in: '07:20:00', check_out: '', source_type: 'laporan_absensi_sync', source_status: 'H' }],
     existingReviews: punchReviews,
@@ -3733,8 +3759,8 @@ test('Phase 21: Attendance batch check constraint + pure column auto-detect, ali
   assert.ok(opsViewsJs.includes('getStaffPayrollPeriodKeyForDate(staffFocusDate, state.settings)'));
   assert.ok(opsViewsJs.includes("String(d?.status || 'draft').trim().toLowerCase() !== 'posted'"));
 
-  assert.equal(getStaffPayrollPeriodKeyForDate('2026-12-09', DEFAULT_OPS_SETTINGS), '2027-01');
-  assert.equal(getStaffPayrollPeriodKeyForDate('2026-12-10', DEFAULT_OPS_SETTINGS), '2027-01');
+  assert.equal(getStaffPayrollPeriodKeyForDate('2026-12-09', DEFAULT_OPS_SETTINGS), '2026-12');
+  assert.equal(getStaffPayrollPeriodKeyForDate('2026-12-10', DEFAULT_OPS_SETTINGS), '2026-12');
   const cutoffStaff = { id: 'e-dec', employee_no: 'ST 9101', full_name: 'STAFF DESEMBER', department: 'HR GA', home_base: 'PASURUAN', company_entity: 'MITRA', employment_status: 'TETAP' };
   const cutoffPeriodEval = processStaffAttendancePeriod({
     periodKey: getStaffPayrollPeriodKeyForDate('2026-12-10', DEFAULT_OPS_SETTINGS),
@@ -3812,7 +3838,7 @@ test('Phase 22: Reholz code mapping + Ket=Ontime protection, >1000-row upload de
     { employee_no: 'ST 180101', work_date: '2026-12-08', check_in: '09:10:00', check_out: '15:10:00', source_type: 'laporan_absensi_sync', raw_code: 'H', source_status: 'H', raw_payload: { rawCode: 'H', ket: 'Ontime' } }
   ];
   const ketEval = processStaffAttendancePeriod({
-    periodKey: '2027-01',
+    periodKey: '2026-12',
     employees: [empReholzRd, empMitraRd],
     rawEvents: ketEvents,
     settings: DEFAULT_OPS_SETTINGS,
@@ -3975,7 +4001,7 @@ test('Phase 23: 5 PM multi-tap folding, check_in===check_out repair, cross-sourc
   assert.equal(ayukMerged.source_status, 'M');
 
   const crossPeriod = processStaffAttendancePeriod({
-    periodKey: '2027-01',
+    periodKey: '2026-12',
     employees: [empAyuk],
     rawEvents: crossEvents,
     settings: DEFAULT_OPS_SETTINGS,
@@ -4333,7 +4359,7 @@ test('Phase 26: Priority 1..5 sort, CI/PC leave codes, Reholz CI mapping, 1-year
 
   // Attendance period overlays CT from Annual Leave onto 2026-12-10, keeps uploaded_check_in immutable metadata, forfeits meal on CI/PC
   const periodEval = processStaffAttendancePeriod({
-    periodKey: '2027-01',
+    periodKey: '2026-12',
     employees: [staffEmp],
     rawEvents: [
       { employee_no: 'ST 240202', work_date: '2026-12-08', check_in: '07:20:00', check_out: '', source_type: 'mitra_transaksi' }
@@ -4597,7 +4623,7 @@ test('Phase 28: OFF (Off / Hari Libur) vs L (Diliburkan) precision across codebo
     { cal_date: '2026-12-09', day_type: 'HOLIDAY', holiday_name: 'Hari Besar Uji' }
   ];
   const evalPeriod = processStaffAttendancePeriod({
-    periodKey: '2027-01',
+    periodKey: '2026-12',
     employees: [emp],
     calendarDays,
     rawEvents: [legacySundayEv, explicitHrDilEv],
@@ -5018,7 +5044,7 @@ test('Phase 32: Attendance upload update/diff resolution, HR lock preservation, 
   assert.equal(ayukMerged.check_out, '17:04:00');
 
   const staffEval = processStaffAttendancePeriod({
-    periodKey: '2027-01',
+    periodKey: '2026-12',
     employees: [empReholz, empAyuk],
     rawEvents: crossEvents,
     settings: syncFirstSettings,

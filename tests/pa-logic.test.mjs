@@ -345,4 +345,73 @@ test('Phase 35: loadMonthlyAttendanceRecaps paginates past 1000-row cap, savePer
   assert.match(v31, /REVOKE ALL ON TABLE public\.performance_appraisals FROM anon/);
 });
 
+test('Phase 36: PA client-side XLSX export, Diana Anita Sari default HRD, Proper Case Penilai I/II mapping, /100 scoring, & 2-card PA Conclusion UI', async () => {
+  const root = process.cwd();
+  const paLogic = await import('../assets/js/pa-logic.js');
+  const paXlsxClient = await import('../assets/js/pa-xlsx-client.js');
+
+  assert.equal(paLogic.PA_DEFAULT_HRD_REVIEWER, 'Diana Anita Sari');
+  assert.equal(paLogic.toProperCaseName('DIANA ANITA SARI'), 'Diana Anita Sari');
+  assert.equal(paLogic.toProperCaseName('budi santoso'), 'Budi Santoso');
+
+  const mapping = paLogic.normalizePaEvaluatorMappings({
+    byDepartment: {
+      WAREHOUSE: { penilai_1: 'AGUS SETIAWAN', penilai_2: 'SITI AMINAH' }
+    },
+    byEmployeeNik: {
+      'ST 1001': { penilai_1: 'HENDRA WIJAYA', penilai_2: '' }
+    }
+  });
+  const emp1 = paLogic.resolveEvaluatorNamesForEmployee({ employee_no: 'ST 1001', department: 'WAREHOUSE' }, mapping);
+  assert.equal(emp1.penilai_1, 'Hendra Wijaya');
+  assert.equal(emp1.penilai_2, 'Siti Aminah');
+  const unmapped = paLogic.resolveEvaluatorNamesForEmployee({ employee_no: 'ST 9999', department: 'RND' }, mapping);
+  assert.equal(unmapped.penilai_1, '');
+  assert.equal(unmapped.penilai_2, '');
+
+  const attAgg = paLogic.aggregateOneYearAttendanceForEmployee(
+    { id: 'e1', employee_no: 'ST 1001', full_name: 'AHMAD FAUZI', department: 'WAREHOUSE' },
+    { year: 2026, monthlyRecaps: [{ year: 2026, month: 1, employee_no: 'ST 1001', h_days: 22 }] }
+  );
+  const recSummary = paLogic.buildPaRecordSummary(
+    { aspect_1: 25, aspect_2: 25, aspect_3: 10, aspect_4: 10, aspect_5: 10 },
+    { id: 'e1', employee_no: 'ST 1001', full_name: 'AHMAD FAUZI', department: 'WAREHOUSE' },
+    attAgg,
+    mapping
+  );
+  assert.equal(recSummary.hrd_reviewer, 'Diana Anita Sari');
+  assert.equal(recSummary.penilai_1, 'Hendra Wijaya');
+  assert.equal(recSummary.penilai_2, 'Siti Aminah');
+  assert.equal(recSummary.total_score, 100);
+
+  // UI & HTTP 405 removal contracts
+  const opsPaViews = fs.readFileSync(path.join(root, 'assets', 'js', 'views', 'ops-pa-views.js'), 'utf8');
+  assert.doesNotMatch(opsPaViews, /api\/pa\/export-xlsx/);
+  assert.doesNotMatch(opsPaViews, /Sumber absen 1 thn/);
+  assert.doesNotMatch(opsPaViews, /paRecalcDisciplineBtn/);
+  assert.doesNotMatch(opsPaViews, /pa-hr-notes-row/);
+  assert.match(opsPaViews, /PA Conclusion/);
+  assert.match(opsPaViews, /Penyesuaian Manual/);
+  assert.match(opsPaViews, /domain:\s*ctx\.isDemoMode\s*\?\s*'attendance'\s*:\s*'settings'/);
+
+  const paPortal = fs.readFileSync(path.join(root, 'assets', 'js', 'pa-portal.js'), 'utf8');
+  assert.doesNotMatch(paPortal, /pa-evaluator-notes/);
+  assert.match(paPortal, /\/ 100/);
+  assert.doesNotMatch(paPortal, /\/ 80/);
+
+  // Client XLSX exporter smoke test with Master Form PA template
+  const tplBuf = fs.readFileSync(path.join(root, 'Master Form PA', 'Form (2).xlsx'));
+  const outBytes = await paXlsxClient.buildPaWorkbookBytesFromTemplate(
+    new Uint8Array(tplBuf),
+    [{ summary: { ...recSummary, penilai_1: 'Agus Setiawan', penilai_2: 'Siti Aminah' } }]
+  );
+  assert.ok(outBytes instanceof Uint8Array);
+  assert.ok(outBytes.length > 4000);
+  assert.equal(outBytes[0], 0x50);
+  assert.equal(outBytes[1], 0x4b);
+  const parsedOut = await paXlsxClient.parseZipBytes(outBytes);
+  assert.ok(Array.isArray(parsedOut) && parsedOut.some(e => e.name === 'xl/worksheets/sheet1.xml'));
+});
+
+
 

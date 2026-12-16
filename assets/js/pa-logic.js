@@ -1,12 +1,69 @@
 // Pure Performance Appraisal & 1-Year Attendance Aggregation Logic
 // Exact alignment with Master Form PA/Form (2).xlsx (Sheet: Baru)
 
-import { compactNik, normKey, processStaffAttendancePeriod } from './attendance-logic.js?v=20261124-hrga-workspace-22';
+import { compactNik, normKey, processStaffAttendancePeriod, getStaffPayrollPeriodWindow } from './attendance-logic.js?v=20261124-hrga-workspace-22';
 import {
   normalizeCompanyEntity,
   normalizeLoginIdentifier,
   isEmployeeActive
 } from './workspace-logic.js?v=20261124-hrga-workspace-22';
+
+export const PA_DEFAULT_HRD_REVIEWER = 'Diana Anita Sari';
+export const PA_EVALUATOR_MAPPINGS_KEY = 'pa_evaluator_mappings_v1';
+export const DEMO_PA_EVALUATOR_MAPPINGS_KEY = 'hrga_demo_pa_evaluator_mappings_v1';
+
+export function toProperCaseName(raw = '') {
+  const trimmed = String(raw ?? '').trim().replace(/\s+/g, ' ');
+  if (!trimmed) return '';
+  return trimmed.split(' ').map(word => {
+    if (/^[A-Za-z]\.(?:[A-Za-z]\.)+$/.test(word)) {
+      return word.toUpperCase();
+    }
+    return word.replace(/[A-Za-zÀ-ÖØ-öø-ÿ]+/g, seg => {
+      const lower = seg.toLowerCase();
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    });
+  }).join(' ');
+}
+
+export function normalizePaEvaluatorMappings(raw = {}) {
+  const safe = raw && typeof raw === 'object' ? raw : {};
+  const byDepartment = {};
+  const byEmployeeNik = {};
+  const rawDepts = safe.byDepartment && typeof safe.byDepartment === 'object' ? safe.byDepartment : {};
+  for (const [deptKey, val] of Object.entries(rawDepts)) {
+    const cleanDept = String(deptKey || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    if (!cleanDept || !val || typeof val !== 'object') continue;
+    const p1 = toProperCaseName(val.penilai_1 ?? val.penilai1 ?? '');
+    const p2 = toProperCaseName(val.penilai_2 ?? val.penilai2 ?? '');
+    if (p1 || p2) {
+      byDepartment[cleanDept] = { penilai_1: p1, penilai_2: p2 };
+    }
+  }
+  const rawEmps = safe.byEmployeeNik && typeof safe.byEmployeeNik === 'object' ? safe.byEmployeeNik : {};
+  for (const [nikKey, val] of Object.entries(rawEmps)) {
+    const cleanNik = compactNik(nikKey);
+    if (!cleanNik || !val || typeof val !== 'object') continue;
+    const p1 = toProperCaseName(val.penilai_1 ?? val.penilai1 ?? '');
+    const p2 = toProperCaseName(val.penilai_2 ?? val.penilai2 ?? '');
+    if (p1 || p2) {
+      byEmployeeNik[cleanNik] = { penilai_1: p1, penilai_2: p2 };
+    }
+  }
+  return { byDepartment, byEmployeeNik };
+}
+
+export function resolveEvaluatorNamesForEmployee(employee = {}, mappings = null) {
+  const normMap = normalizePaEvaluatorMappings(mappings || {});
+  const empNik = compactNik(employee?.employee_no || employee?.norm_nik || '');
+  const deptKey = String(employee?.department || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  const byEmp = empNik ? normMap.byEmployeeNik[empNik] : null;
+  const byDept = deptKey ? normMap.byDepartment[deptKey] : null;
+  return {
+    penilai_1: toProperCaseName(byEmp?.penilai_1 || byDept?.penilai_1 || ''),
+    penilai_2: toProperCaseName(byEmp?.penilai_2 || byDept?.penilai_2 || '')
+  };
+}
 
 export const PA_MONTH_NAMES_ID = [
   'JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI',
@@ -365,11 +422,10 @@ export function aggregateOneYearAttendanceForEmployee({
     totals.off_days += Number(rec.l_days || 0);
   }
 
-  // Merge December Workspace daily attendance if summaryRow wasn't precomputed
+  // Merge December Workspace daily attendance if summaryRow wasn't precomputed (Periode Des YYYY: 6 Des YYYY - 5 Jan YYYY+1)
   let decRow = decemberSummaryRow;
   if (!decRow && ((Array.isArray(rawEvents) && rawEvents.length) || (Array.isArray(staffReviews) && staffReviews.length))) {
-    const decStart = `${numYear}-12-06`;
-    const decEnd = `${numYear}-12-31`;
+    const decWin = getStaffPayrollPeriodWindow(`${numYear}-12`, opsSettings || undefined);
     const report = processStaffAttendancePeriod({
       periodKey: `${numYear}-12`,
       employees: [employee],
@@ -378,7 +434,7 @@ export function aggregateOneYearAttendanceForEmployee({
       calendarDays,
       holidaySchedules: conditionalHolidays,
       ...(opsSettings ? { settings: opsSettings } : {}),
-      dateRange: { startDate: decStart, endDate: decEnd }
+      dateRange: { startDate: decWin.startDate, endDate: decWin.endDate }
     });
     decRow = report?.summaries?.[0] || null;
   }
@@ -405,7 +461,7 @@ export function aggregateOneYearAttendanceForEmployee({
   return totals;
 }
 
-export function buildPaRecordSummary(record = {}, employee = {}, oneYearAttendance = null) {
+export function buildPaRecordSummary(record = {}, employee = {}, oneYearAttendance = null, evaluatorMappings = null) {
   const scores = record?.scores && typeof record.scores === 'object' ? record.scores : {};
   const a1 = clampAspectScore('aspect_1', record?.aspect_1 ?? scores.aspect_1);
   const a2 = clampAspectScore('aspect_2', record?.aspect_2 ?? scores.aspect_2);
@@ -437,10 +493,23 @@ export function buildPaRecordSummary(record = {}, employee = {}, oneYearAttendan
 
   const userSubtotal = (a1 || 0) + (a2 || 0) + (a3 || 0) + (a4 || 0) + (a5 || 0);
   const userComplete = [a1, a2, a3, a4, a5].every(v => v !== null);
+  const hasAnyScore = [a1, a2, a3, a4, a5].some(v => v !== null);
   const totalScore = userComplete
     ? (userSubtotal + a6)
-    : (record?.total_score !== null && record?.total_score !== undefined ? Number(record.total_score) : null);
-  const stepPlus = String(record?.step_plus ?? (totalScore !== null ? suggestPaStepFromScore(totalScore) : '')).trim();
+    : (hasAnyScore ? (userSubtotal + a6) : (record?.total_score !== null && record?.total_score !== undefined ? Number(record.total_score) : null));
+  const autoStep = totalScore !== null ? suggestPaStepFromScore(totalScore) : '';
+  const stepPlus = String(record?.step_plus ?? autoStep).trim() || autoStep;
+
+  const mappedEvaluators = resolveEvaluatorNamesForEmployee(
+    {
+      employee_no: record?.norm_nik || record?.employee_no || employee?.employee_no || '',
+      department: record?.department || employee?.department || ''
+    },
+    evaluatorMappings
+  );
+  const rawP1 = String(record?.penilai_1 ?? record?.evaluator_name ?? '').trim();
+  const rawP2 = String(record?.penilai_2 ?? '').trim();
+  const rawHrd = String(record?.hrd_reviewer ?? '').trim();
 
   return {
     appraisal_year: Number(record?.appraisal_year || 2026),
@@ -467,9 +536,9 @@ export function buildPaRecordSummary(record = {}, employee = {}, oneYearAttendan
     prev_year_label: String(record?.prev_year_label || '2025').trim(),
     prev_year_score: String(record?.prev_year_score || '').trim(),
     prev_year_step: String(record?.prev_year_step || '').trim(),
-    penilai_1: String(record?.penilai_1 || record?.evaluator_name || '').trim(),
-    penilai_2: String(record?.penilai_2 || '').trim(),
-    hrd_reviewer: String(record?.hrd_reviewer || '').trim(),
+    penilai_1: toProperCaseName(rawP1) || mappedEvaluators.penilai_1 || '',
+    penilai_2: toProperCaseName(rawP2) || mappedEvaluators.penilai_2 || '',
+    hrd_reviewer: toProperCaseName(rawHrd) || PA_DEFAULT_HRD_REVIEWER,
     status: String(record?.status || 'draft').trim(),
     evaluator_notes: String(record?.evaluator_notes || '').trim(),
     hr_notes: String(record?.hr_notes || '').trim(),

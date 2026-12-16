@@ -1679,7 +1679,7 @@ export function buildStaffMealGlobalPrintSheetHtml({
         <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE</span>: ${esc(mealRep?.window?.label || '')}</div>
       </div>
       ${mainBodyHtml}
-      ${renderTwoSignatoriesHtml(stfSig, loc, mealRep?.window?.endDate || '')}
+      ${renderTwoSignatoriesHtml(stfSig, loc, (mealRep?.window?.endDate && /^\d{4}-\d{2}-\d{2}$/.test(mealRep.window.endDate)) ? mealRep.window.endDate.split('-').reverse().join('-') : (mealRep?.window?.endDate || ''))}
     </div>
   `;
 }

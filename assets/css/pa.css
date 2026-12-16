@@ -752,7 +752,7 @@ body.pa-page {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .pa-meta-card {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr;
   }
   .pa-meta-card .pa-span-2 {
     grid-column: 1 / -1;

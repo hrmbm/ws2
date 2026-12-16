@@ -21,7 +21,9 @@ import {
   resolvePaScopeForProfile
 } from '../workspace-logic.js?v=20261124-hrga-workspace-22';
 import {
-  filterEmployeesForPaScope
+  filterEmployeesForPaScope,
+  toProperCaseName,
+  normalizePaEvaluatorMappings
 } from '../pa-logic.js?v=20261124-hrga-workspace-22';
 import {
   DEFAULT_CANONICAL_SLOCS,
@@ -64,7 +66,9 @@ import {
   getAllKnownEmployees,
   showInlineBanner,
   isMissingOpsRpcError,
-  safeRpcCall
+  safeRpcCall,
+  loadPaEvaluatorMappings,
+  savePaEvaluatorMappings
 } from './ops-core.js?v=20261124-hrga-workspace-22';
 
 export async function renderOpsSettingsView(host, ctx) {
@@ -257,9 +261,12 @@ export async function renderOpsSettingsView(host, ctx) {
             <label class="ops-field"><span>Tarif Uang Makan Sabtu (Rp)</span><input id="set-att-sat-meal-amt" type="number" class="input" value="${s.attendance.saturdayMealAllowanceAmount ?? 7500}"></label>
             <label class="ops-field"><span>Tarif Uang Makan Hari Libur (Rp)</span><input id="set-att-hol-meal-amt" type="number" class="input" value="${s.attendance.holidayMealAmount ?? 10000}"></label>
             <label class="ops-field"><span>Min Jam OT Ekstra Meal (jam)</span><input id="set-att-em-min-hrs" type="number" step="0.5" min="0.5" max="12" class="input" value="${s.attendance.ekstraMealMinHours ?? 2}"></label>
+            <label class="ops-field"><span>Mulai Hitung Ekstra Meal Sen–Jum</span><input id="set-att-em-wd-start" type="time" class="input" value="${esc(s.attendance.ekstraMealWeekdayStartTime || '17:00')}"></label>
+            <label class="ops-field"><span>Mulai Hitung Ekstra Meal Sabtu</span><input id="set-att-em-sat-start" type="time" class="input" value="${esc(s.attendance.ekstraMealSaturdayStartTime || '15:00')}"></label>
             <label class="ops-field"><span>Ekstra Meal OT 2 Jam Ke-1 (Rp)</span><input id="set-att-em-1" type="number" class="input" value="${s.attendance.ekstraMealFirst2hAmount ?? 6000}"></label>
-            <label class="ops-field"><span>Ekstra Meal OT 2 Jam Ke-2 (Rp)</span><input id="set-att-em-2" type="number" class="input" value="${s.attendance.ekstraMealSecond2hAmount ?? 8000}"></label>
-            <label class="ops-field"><span>Ekstra Meal OT 2 Jam Ke-3+ (Rp)</span><input id="set-att-em-3" type="number" class="input" value="${s.attendance.ekstraMealNext2hAmount ?? 10000}"></label>
+            <label class="ops-field"><span>Ekstra Meal OT 2 Jam Ke-2 (Rp)</span><input id="set-att-em-2" type="number" class="input" value="${s.attendance.ekstraMealSecond2hAmount ?? 6000}"></label>
+            <label class="ops-field"><span>Ekstra Meal OT 2 Jam Ke-3 (Rp)</span><input id="set-att-em-3" type="number" class="input" value="${s.attendance.ekstraMealThird2hAmount ?? 8000}"></label>
+            <label class="ops-field"><span>Ekstra Meal OT 2 Jam Ke-4+ (Rp)</span><input id="set-att-em-4" type="number" class="input" value="${s.attendance.ekstraMealNext2hAmount ?? 10000}"></label>
             <label class="ops-field"><span>Hari Mulai Periode Uang Makan</span>
               <select id="set-att-meal-start" class="input">
                 <option value="5" ${Number(s.attendance.mealPeriodStartDay) === 5 ? 'selected' : ''}>Jumat (Jumat s/d Kamis)</option>
@@ -761,6 +768,51 @@ export async function renderOpsSettingsView(host, ctx) {
             </tbody>
           </table>
         </div>
+
+        <div class="ops-subbox" style="margin-top:16px">
+          <div class="ops-head" style="margin-bottom:8px">
+            <div>
+              <h4>Pemetaan Penilai I &amp; Penilai II (Laporan PA &amp; Excel)</h4>
+            </div>
+            <div class="ops-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="ops-pa-map-save">Simpan Pemetaan Penilai</button>
+            </div>
+          </div>
+          <datalist id="ops-pa-person-datalist">
+            ${employees.map(e => `<option value="${esc(toProperCaseName(e.full_name || ''))}"></option>`).join('')}
+          </datalist>
+          <div class="table-wrap">
+            <table data-no-filter="true">
+              <thead>
+                <tr>
+                  <th>Departemen</th>
+                  <th>Penilai I (Atasan Langsung)</th>
+                  <th>Penilai II (1 Tingkat Diatas)</th>
+                </tr>
+              </thead>
+              <tbody id="ops-pa-dept-map-tbody">
+                <tr><td colspan="3" class="empty">Memuat pemetaan departemen…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="ops-head" style="margin-top:14px;margin-bottom:8px">
+            <h4>Pengecualian Penilai Per Karyawan</h4>
+            <button type="button" class="btn btn-sm btn-secondary" id="ops-pa-emp-map-add">+ Tambah Karyawan</button>
+          </div>
+          <div class="table-wrap">
+            <table data-no-filter="true">
+              <thead>
+                <tr>
+                  <th>Karyawan</th>
+                  <th>Penilai I (Atasan Langsung)</th>
+                  <th>Penilai II (1 Tingkat Diatas)</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="ops-pa-emp-map-tbody"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <!-- TAB 8: LOG AKTIVITAS -->
@@ -993,13 +1045,20 @@ export async function renderOpsSettingsView(host, ctx) {
   const paEmpChipsEl = host.querySelector('#ops-pa-emp-chips');
   const paSummaryTbody = host.querySelector('#ops-pa-summary-tbody');
   const paSaveBtn = host.querySelector('#ops-pa-scope-save');
+  const paDeptMapTbody = host.querySelector('#ops-pa-dept-map-tbody');
+  const paEmpMapTbody = host.querySelector('#ops-pa-emp-map-tbody');
+  const paEmpMapAddBtn = host.querySelector('#ops-pa-emp-map-add');
+  const paMapSaveBtn = host.querySelector('#ops-pa-map-save');
 
   let paPortalUsers = [];
   let draftPaScopes = {};
   let draftMenuPerms = {};
+  let draftEvaluatorMappings = { byDept: {}, byEmployeeNik: {} };
   let selectedPaUserKey = String(host.dataset.opsPaUserKey || '').trim();
   let paConfigLoaded = false;
   let paConfigDirty = false;
+  let paMapLoaded = false;
+  let paMapDirty = false;
 
   const activeNonAdminEmps = employees.filter(e => !/ADMIN/i.test(String(e.employee_no || '')));
   const empByCompactNik = new Map(activeNonAdminEmps.map(e => [compactNik(e.employee_no || ''), e]));
@@ -1204,6 +1263,14 @@ export async function renderOpsSettingsView(host, ctx) {
         draftMenuPerms = normalizeUserMenuPermissions(data?.value || {});
       }
 
+      const loadedMap = await loadPaEvaluatorMappings(ctx);
+      draftEvaluatorMappings = {
+        byDept: { ...(loadedMap?.byDept || {}) },
+        byEmployeeNik: { ...(loadedMap?.byEmployeeNik || {}) }
+      };
+      paMapLoaded = true;
+      paintPaMappingsUi();
+
       if (paUserSel) {
         paUserSel.innerHTML = paPortalUsers.length
           ? paPortalUsers.map(u => {
@@ -1222,6 +1289,81 @@ export async function renderOpsSettingsView(host, ctx) {
       paintPaEditorForSelected();
     } catch {
       if (paMatchedEl) paMatchedEl.textContent = 'Gagal memuat daftar user.';
+    }
+  };
+
+  const paintPaMappingsUi = () => {
+    const allDepts = buildAllPaDepts();
+    if (paDeptMapTbody) {
+      paDeptMapTbody.innerHTML = allDepts.length
+        ? allDepts.map(dept => {
+            const entry = draftEvaluatorMappings.byDept[dept] || {};
+            return `
+              <tr class="ops-pa-dept-map-row" data-dept="${esc(dept)}">
+                <td><strong>${esc(dept)}</strong></td>
+                <td><input type="text" list="ops-pa-person-datalist" class="input ops-pa-map-p1" value="${esc(entry.penilai_1 || '')}" placeholder="Kosongkan jika belum dipetakan"></td>
+                <td><input type="text" list="ops-pa-person-datalist" class="input ops-pa-map-p2" value="${esc(entry.penilai_2 || '')}" placeholder="Kosongkan jika belum dipetakan"></td>
+              </tr>
+            `;
+          }).join('')
+        : '<tr><td colspan="3" class="empty">Belum ada departemen.</td></tr>';
+    }
+    if (paEmpMapTbody) {
+      const empRows = Object.entries(draftEvaluatorMappings.byEmployeeNik || {});
+      paEmpMapTbody.innerHTML = empRows.length
+        ? empRows.map(([nk, entry]) => `
+            <tr class="ops-pa-emp-map-row">
+              <td><select class="input ops-pa-emp-map-sel">${empOptions(nk)}</select></td>
+              <td><input type="text" list="ops-pa-person-datalist" class="input ops-pa-map-p1" value="${esc(entry?.penilai_1 || '')}" placeholder="Penilai I (Proper Case)"></td>
+              <td><input type="text" list="ops-pa-person-datalist" class="input ops-pa-map-p2" value="${esc(entry?.penilai_2 || '')}" placeholder="Penilai II (Proper Case)"></td>
+              <td><button type="button" class="btn btn-sm btn-secondary ops-pa-emp-map-del">Hapus</button></td>
+            </tr>
+          `).join('')
+        : '<tr class="ops-pa-emp-map-empty"><td colspan="4" class="empty">Belum ada pengecualian penilai per karyawan.</td></tr>';
+      paEmpMapTbody.querySelectorAll('.ops-pa-emp-map-sel').forEach(sel => {
+        enhanceSearchableSelect(sel, { placeholder: 'Pilih karyawan…' });
+      });
+    }
+  };
+
+  const collectPaMappingsFromDom = () => {
+    const raw = { byDept: {}, byEmployeeNik: {} };
+    paDeptMapTbody?.querySelectorAll('.ops-pa-dept-map-row').forEach(tr => {
+      const dept = tr.dataset.dept || '';
+      const p1 = toProperCaseName(tr.querySelector('.ops-pa-map-p1')?.value || '');
+      const p2 = toProperCaseName(tr.querySelector('.ops-pa-map-p2')?.value || '');
+      if (dept && (p1 || p2)) {
+        raw.byDept[dept] = { penilai_1: p1, penilai_2: p2 };
+      }
+    });
+    paEmpMapTbody?.querySelectorAll('.ops-pa-emp-map-row').forEach(tr => {
+      const nk = compactNik(tr.querySelector('.ops-pa-emp-map-sel')?.value || '');
+      const p1 = toProperCaseName(tr.querySelector('.ops-pa-map-p1')?.value || '');
+      const p2 = toProperCaseName(tr.querySelector('.ops-pa-map-p2')?.value || '');
+      if (nk && (p1 || p2)) {
+        raw.byEmployeeNik[nk] = { penilai_1: p1, penilai_2: p2 };
+      }
+    });
+    return normalizePaEvaluatorMappings(raw);
+  };
+
+  const commitPaMappingsSave = async ({ silentBanner = false } = {}) => {
+    if (!paMapLoaded) return;
+    const normalized = collectPaMappingsFromDom();
+    draftEvaluatorMappings = normalized;
+    await savePaEvaluatorMappings(ctx, normalized);
+    paMapDirty = false;
+    paintPaMappingsUi();
+    void recordWorkspaceActivity(ctx, {
+      module: 'settings',
+      action: 'save_pa_evaluator_mappings',
+      status: 'success',
+      target_type: 'portal_settings',
+      target_id: 'pa_evaluator_mappings_v1',
+      summary: `Menyimpan pemetaan Penilai I & II (${Object.keys(normalized.byDept).length} dept, ${Object.keys(normalized.byEmployeeNik).length} karyawan)`
+    });
+    if (!silentBanner) {
+      showInlineBanner(host, 'Pemetaan Penilai I & Penilai II berhasil disimpan.', 'ok');
     }
   };
 
@@ -1337,11 +1479,61 @@ export async function renderOpsSettingsView(host, ctx) {
     selectedPaUserKey = pickBtn.dataset.paUser || '';
     paintPaEditorForSelected();
   });
+  paDeptMapTbody?.addEventListener('change', e => {
+    if (e.target.matches('.ops-pa-map-p1, .ops-pa-map-p2')) {
+      e.target.value = toProperCaseName(e.target.value);
+      paMapDirty = true;
+    }
+  });
+  paEmpMapTbody?.addEventListener('change', e => {
+    if (e.target.matches('.ops-pa-map-p1, .ops-pa-map-p2')) {
+      e.target.value = toProperCaseName(e.target.value);
+      paMapDirty = true;
+    } else if (e.target.matches('.ops-pa-emp-map-sel')) {
+      paMapDirty = true;
+    }
+  });
+  paEmpMapAddBtn?.addEventListener('click', () => {
+    if (!paEmpMapTbody) return;
+    paEmpMapTbody.querySelector('.ops-pa-emp-map-empty')?.remove();
+    const tr = document.createElement('tr');
+    tr.className = 'ops-pa-emp-map-row';
+    tr.innerHTML = `
+      <td><select class="input ops-pa-emp-map-sel">${empOptions('')}</select></td>
+      <td><input type="text" list="ops-pa-person-datalist" class="input ops-pa-map-p1" value="" placeholder="Penilai I (Proper Case)"></td>
+      <td><input type="text" list="ops-pa-person-datalist" class="input ops-pa-map-p2" value="" placeholder="Penilai II (Proper Case)"></td>
+      <td><button type="button" class="btn btn-sm btn-secondary ops-pa-emp-map-del">Hapus</button></td>
+    `;
+    paEmpMapTbody.appendChild(tr);
+    enhanceSearchableSelect(tr.querySelector('.ops-pa-emp-map-sel'), { placeholder: 'Pilih karyawan…' });
+    paMapDirty = true;
+  });
+  paEmpMapTbody?.addEventListener('click', e => {
+    if (!e.target.classList?.contains('ops-pa-emp-map-del')) return;
+    e.target.closest('.ops-pa-emp-map-row')?.remove();
+    paMapDirty = true;
+  });
+  paMapSaveBtn?.addEventListener('click', async () => {
+    paMapSaveBtn.disabled = true;
+    paMapSaveBtn.textContent = 'Menyimpan…';
+    try {
+      await commitPaMappingsSave({ silentBanner: false });
+    } catch (err) {
+      showInlineBanner(host, formatAppError(err, 'Gagal menyimpan pemetaan penilai.'), 'error');
+    } finally {
+      paMapSaveBtn.disabled = false;
+      paMapSaveBtn.textContent = 'Simpan Pemetaan Penilai';
+    }
+  });
+
   paSaveBtn?.addEventListener('click', async () => {
     paSaveBtn.disabled = true;
     paSaveBtn.textContent = 'Menyimpan…';
     try {
       await commitPaScopeSave({ silentBanner: false });
+      if (paMapLoaded && paMapDirty) {
+        await commitPaMappingsSave({ silentBanner: true });
+      }
     } catch (err) {
       showInlineBanner(host, formatAppError(err, 'Gagal menyimpan konfigurasi /PA.'), 'error');
     } finally {
@@ -1861,9 +2053,12 @@ export async function renderOpsSettingsView(host, ctx) {
           mealRequireCheckout: Boolean(host.querySelector('#set-att-meal-req-out')?.checked),
           ekstraMealEnabled: Boolean(host.querySelector('#set-att-em-enabled')?.checked),
           ekstraMealMinHours: host.querySelector('#set-att-em-min-hrs')?.value ?? 2,
+          ekstraMealWeekdayStartTime: host.querySelector('#set-att-em-wd-start')?.value || '17:00',
+          ekstraMealSaturdayStartTime: host.querySelector('#set-att-em-sat-start')?.value || '15:00',
           ekstraMealFirst2hAmount: host.querySelector('#set-att-em-1')?.value ?? 6000,
-          ekstraMealSecond2hAmount: host.querySelector('#set-att-em-2')?.value ?? 8000,
-          ekstraMealNext2hAmount: host.querySelector('#set-att-em-3')?.value ?? 10000,
+          ekstraMealSecond2hAmount: host.querySelector('#set-att-em-2')?.value ?? 6000,
+          ekstraMealThird2hAmount: host.querySelector('#set-att-em-3')?.value ?? 8000,
+          ekstraMealNext2hAmount: host.querySelector('#set-att-em-4')?.value ?? 10000,
           mealPeriodStartDay: host.querySelector('#set-att-meal-start').value,
           mealPeriodLengthDays: host.querySelector('#set-att-meal-len').value,
           mealAutoOnManualHadir: Boolean(host.querySelector('#set-att-meal-manual-h')?.checked),
@@ -2017,6 +2212,9 @@ export async function renderOpsSettingsView(host, ctx) {
       }
       if (isCallerRoot && paConfigLoaded && paConfigDirty) {
         await commitPaScopeSave({ silentBanner: true });
+      }
+      if (paMapLoaded && paMapDirty) {
+        await commitPaMappingsSave({ silentBanner: true });
       }
       ctx.onHrmsConfigUpdated?.(nextHrms);
       void recordWorkspaceActivity(ctx, {

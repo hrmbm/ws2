@@ -447,11 +447,11 @@ export async function renderDriverScheduleView(host, ctx) {
         status: 'success',
         target_type: 'driver_daily_schedules',
         target_id: newRow.id,
-        summary: `Menambahkan jadwal driver ${newRow.driver_name} (${newRow.section}, ${newRow.work_date})`
+        summary: `Menambahkan jadwal driver ${newRow.driver_name} (${newRow.section}, ${formatDmyDash(newRow.work_date)})`
       });
       closeModal();
       await renderDriverScheduleView(host, ctx);
-      showInlineBanner(host, `Jadwal ${newRow.driver_name} (${newRow.section}, ${newRow.work_date}) berhasil disimpan.`, 'ok');
+      showInlineBanner(host, `Jadwal ${newRow.driver_name} (${newRow.section}, ${formatDmyDash(newRow.work_date)}) berhasil disimpan.`, 'ok');
     });
   };
 

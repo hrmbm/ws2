@@ -7817,3 +7817,77 @@ thead th.th-has-filter {
 .stf-row-selected td {
   background: #e9f3f5;
 }
+
+.pa-conclusion-table th,
+.pa-conclusion-table td {
+  font-size: 12.5px;
+  vertical-align: middle;
+}
+
+.pa-concl-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Global dd-mm-yyyy date wrapper */
+.dmy-date-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.dmy-date-native {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  z-index: 0 !important;
+}
+
+.dmy-date-display {
+  width: 100%;
+  min-width: 120px;
+  padding-right: 34px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.dmy-date-cal-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--muted, #64748b);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+}
+
+.dmy-date-cal-btn:hover {
+  color: var(--teal, #0D5C6B);
+  background: rgba(13, 92, 107, 0.08);
+}
+
+.dmy-date-cal-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.ops-period-stepper .dmy-date-wrap {
+  width: 146px;
+  flex: 0 0 auto;
+}
+
+.ops-period-stepper .dmy-date-display {
+  min-width: 132px;
+}

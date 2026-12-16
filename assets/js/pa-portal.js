@@ -1,7 +1,7 @@
 import { supabase, isConfigured } from './supabase.js?v=20261124-hrga-workspace-22';
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=20261124-hrga-workspace-22';
 import { $, esc, formatAppError } from './common.js?v=20261124-hrga-workspace-22';
-import { compactNik } from './attendance-logic.js?v=20261124-hrga-workspace-22';
+import { compactNik, getStaffPayrollPeriodWindow } from './attendance-logic.js?v=20261124-hrga-workspace-22';
 import {
   normalizeLoginIdentifier,
   validateLoginIdentifier,
@@ -15,16 +15,19 @@ import {
 import {
   PA_ASPECTS,
   PA_ABSENCE_FIELDS,
+  PA_DEFAULT_HRD_REVIEWER,
   clampAspectScore,
   aggregateOneYearAttendanceForEmployee,
   buildPaRecordSummary,
-  filterEmployeesForPaScope
+  filterEmployeesForPaScope,
+  toProperCaseName
 } from './pa-logic.js?v=20261124-hrga-workspace-22';
 import {
   callStaffComputedRpc,
   loadMonthlyAttendanceRecaps,
   loadPerformanceAppraisals,
-  savePerformanceAppraisal
+  savePerformanceAppraisal,
+  loadPaEvaluatorMappings
 } from './views/ops-core.js?v=20261124-hrga-workspace-22';
 import { SEED_EMPLOYEES } from './ops-seed-data.js?v=20261124-hrga-workspace-22';
 
@@ -46,6 +49,7 @@ let currentProfile = null;
 let currentPaScope = { allowed: false, allDepartments: false, paOnly: false, departments: [], employeeNiks: [] };
 let allEmployees = [];
 let scopedEmployees = [];
+let evaluatorMappings = { byDept: {}, byEmployeeNik: {} };
 let monthlyRecaps = [];
 let decRowByNik = new Map();
 let paByNik = new Map();
@@ -134,19 +138,22 @@ async function loadScopedEmployeesAndPa() {
   }
   scopedEmployees = filterEmployeesForPaScope(allEmployees, currentPaScope);
   const useLiveRpc = !isDemoMode && Boolean(supabase);
-  const [paRows, recapsRes, decRpcRes] = await Promise.all([
+  const decWindow = getStaffPayrollPeriodWindow(`${selectedYear}-12`);
+  const [loadedMappings, paRows, recapsRes, decRpcRes] = await Promise.all([
+    loadPaEvaluatorMappings({ isDemoMode, supabase }),
     loadPerformanceAppraisals({ isDemoMode, supabase, profile: currentProfile }, { year: selectedYear }),
-    loadMonthlyAttendanceRecaps({ isDemoMode, supabase }, { year: selectedYear }).catch(() => []),
+    Promise.resolve(loadMonthlyAttendanceRecaps({ isDemoMode, supabase }, { year: selectedYear })).then(r => r, () => []),
     useLiveRpc
-      ? callStaffComputedRpc(supabase, {
-          startDate: `${selectedYear}-12-06`,
-          endDate: `${selectedYear}-12-31`,
+      ? Promise.resolve(callStaffComputedRpc(supabase, {
+          startDate: decWindow.startDate,
+          endDate: decWindow.endDate,
           entity: 'ALL',
           mode: 'report'
-        }).catch(() => null)
+        })).then(r => r, () => null)
       : Promise.resolve(null)
   ]);
 
+  evaluatorMappings = loadedMappings || { byDept: {}, byEmployeeNik: {} };
   monthlyRecaps = Array.isArray(recapsRes) ? recapsRes : [];
   decRowByNik = new Map();
   const decRows = Array.isArray(decRpcRes?.rows)
@@ -169,11 +176,13 @@ async function loadScopedEmployeesAndPa() {
 
 function getPaStatusForEmp(emp) {
   const rec = paByNik.get(compactNik(emp?.employee_no));
-  if (!rec) return { code: 'pending', label: 'Belum Dinilai', cls: 'is-pending', subtotal: null, rec: null };
-  const sub = Number(rec.user_subtotal || 0);
-  if (rec.status === 'finalized') return { code: 'submitted', label: 'Final HR', cls: 'is-submitted', subtotal: sub, rec };
-  if (rec.status === 'submitted') return { code: 'submitted', label: 'Terkirim ke HR', cls: 'is-submitted', subtotal: sub, rec };
-  return { code: 'draft', label: 'Draf Tersimpan', cls: 'is-draft', subtotal: sub, rec };
+  if (!rec) return { code: 'pending', label: 'Belum Dinilai', cls: 'is-pending', totalScore: null, rec: null };
+  const totalScore = rec.total_score !== null && rec.total_score !== undefined
+    ? Number(rec.total_score)
+    : (Number(rec.user_subtotal || 0) + Number(rec.aspect_6 || 0));
+  if (rec.status === 'finalized') return { code: 'submitted', label: 'Final HR', cls: 'is-submitted', totalScore, rec };
+  if (rec.status === 'submitted') return { code: 'submitted', label: 'Terkirim ke HR', cls: 'is-submitted', totalScore, rec };
+  return { code: 'draft', label: 'Draf Tersimpan', cls: 'is-draft', totalScore, rec };
 }
 
 function loadDraftForSelected() {
@@ -197,7 +206,8 @@ function loadDraftForSelected() {
         }
       : {},
     emp,
-    oneYearAtt
+    oneYearAtt,
+    evaluatorMappings
   );
   draftState = {
     employee: emp,
@@ -209,8 +219,9 @@ function loadDraftForSelected() {
     aspect_6: summary.aspect_6,
     attendance_1yr: summary.attendance_1yr,
     months_covered: oneYearAtt.months_covered || [],
-    penilai_1: summary.penilai_1 || currentProfile?.displayName || '',
-    evaluator_notes: summary.evaluator_notes || '',
+    penilai_1: toProperCaseName(summary.penilai_1 || currentProfile?.displayName || ''),
+    penilai_2: summary.penilai_2 || '',
+    hrd_reviewer: summary.hrd_reviewer || PA_DEFAULT_HRD_REVIEWER,
     status: summary.status || 'draft'
   };
 }
@@ -309,7 +320,7 @@ function renderPortal() {
               </div>
               <div class="pa-emp-row-right">
                 <span class="pa-status-text ${st.cls}">${esc(st.label)}</span>
-                <span class="pa-score-mini tabular-nums">${st.subtotal !== null ? `${st.subtotal} / 80` : '— / 80'}</span>
+                <span class="pa-score-mini tabular-nums">${st.totalScore !== null ? `${st.totalScore} / 100` : '— / 100'}</span>
               </div>
             </button>
           `;
@@ -427,8 +438,8 @@ function renderPortal() {
             <div class="pa-emp-banner-meta">${esc(emp.employee_no)} · ${esc(emp.department || '-')} · ${esc(emp.position || '-')}</div>
           </div>
           <div class="pa-emp-banner-score">
-            <span>Subtotal (Aspek 1–5)</span>
-            <b id="pa-banner-subtotal" class="tabular-nums">${subtotal} / 80</b>
+            <span>Total Nilai (Aspek 1–6)</span>
+            <b id="pa-banner-subtotal" class="tabular-nums">${totalScore} / 100</b>
           </div>
         </div>
 
@@ -441,15 +452,12 @@ function renderPortal() {
           <label>Penilai I (Pimpinan Departemen)
             <input type="text" id="pa-penilai-1" class="input" value="${esc(draftState.penilai_1)}" placeholder="Nama pimpinan penilai" ${isFinalized ? 'readonly' : ''}>
           </label>
-          <label class="pa-span-2">Catatan Evaluasi Pimpinan (Opsional)
-            <textarea id="pa-evaluator-notes" class="textarea" rows="2" maxlength="1000" placeholder="Catatan evaluasi…" ${isFinalized ? 'readonly' : ''}>${esc(draftState.evaluator_notes)}</textarea>
-          </label>
         </div>
 
         <div class="pa-sticky-bar">
           <div class="pa-sticky-score">
-            <span>Subtotal Aspek 1–5</span>
-            <b id="pa-sticky-subtotal" class="tabular-nums">${subtotal} / 80 · Total ${totalScore} / 100</b>
+            <span>Total Nilai (Aspek 1–6)</span>
+            <b id="pa-sticky-subtotal" class="tabular-nums">${totalScore} / 100 (A1–5: ${subtotal} · A6: ${a6Val ?? 0})</b>
           </div>
           <div class="pa-sticky-actions">
             ${isFinalized ? '' : `
@@ -488,10 +496,11 @@ function syncScoreDomOnly(aspectKey) {
   }
   const sub = computeDraftSubtotal();
   const a6 = Number(draftState.aspect_6) || 0;
+  const total = sub + a6;
   const b1 = $('#pa-banner-subtotal');
   const b2 = $('#pa-sticky-subtotal');
-  if (b1) b1.textContent = `${sub} / 80`;
-  if (b2) b2.textContent = `${sub} / 80 · Total ${sub + a6} / 100`;
+  if (b1) b1.textContent = `${total} / 100`;
+  if (b2) b2.textContent = `${total} / 100 (A1–5: ${sub} · A6: ${a6})`;
 }
 
 async function handleSavePa(targetStatus) {
@@ -528,10 +537,11 @@ async function handleSavePa(targetStatus) {
         aspect_5: draftState.aspect_5,
         aspect_6: existing.status === 'finalized' ? (existing.aspect_6 ?? draftState.aspect_6) : draftState.aspect_6,
         attendance_1yr: existing.status === 'finalized' ? (existing.attendance_1yr ?? draftState.attendance_1yr) : draftState.attendance_1yr,
-        penilai_1: draftState.penilai_1 || currentProfile?.displayName || '',
-        evaluator_notes: draftState.evaluator_notes || '',
+        penilai_1: toProperCaseName(draftState.penilai_1 || currentProfile?.displayName || ''),
+        penilai_2: existing.penilai_2 || draftState.penilai_2 || '',
+        hrd_reviewer: existing.hrd_reviewer || draftState.hrd_reviewer || PA_DEFAULT_HRD_REVIEWER,
         evaluator_nik: currentProfile?.employeeNik || currentProfile?.username || '',
-        evaluator_name: currentProfile?.displayName || '',
+        evaluator_name: toProperCaseName(currentProfile?.displayName || ''),
         status: targetStatus === 'submitted' ? 'submitted' : (existing.status === 'submitted' ? 'submitted' : 'draft')
       }
     );
@@ -624,8 +634,11 @@ function bindPortalEvents() {
   $('#pa-penilai-1')?.addEventListener('input', e => {
     if (draftState) draftState.penilai_1 = e.target.value;
   });
-  $('#pa-evaluator-notes')?.addEventListener('input', e => {
-    if (draftState) draftState.evaluator_notes = e.target.value;
+  $('#pa-penilai-1')?.addEventListener('blur', e => {
+    if (draftState) {
+      e.target.value = toProperCaseName(e.target.value);
+      draftState.penilai_1 = e.target.value;
+    }
   });
 
   $('#pa-save-draft')?.addEventListener('click', () => void handleSavePa('draft'));

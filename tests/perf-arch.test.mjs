@@ -1147,7 +1147,7 @@ test('Phase 30: Modular facade code-splitting, v25 hydration & slim domains, sel
       totalEkstraMealAmount: 18000,
       totalCombinedAmount: 35500,
       days: [
-        { work_date: '2026-12-05', attCode: 'H', check_in: '07:14:00', check_out: '15:02:00', eligible: true, amount: 7500, overtimeHours: 2.0, ekstraMealAmount: 6000 },
+        { work_date: '2026-12-05', attCode: 'H', check_in: '07:14:00', check_out: '17:02:00', eligible: true, amount: 7500, overtimeHours: 2.0, ekstraMealAmount: 6000 },
         { work_date: '2026-12-06', attCode: 'OFF', isOffDay: true, check_in: '08:00:00', check_out: '17:00:00', eligible: false, amount: 0, overtimeHours: 2.0, ekstraMealAmount: 6000 },
         { work_date: '2026-12-07', attCode: 'H', check_in: '07:11:00', check_out: '19:00:00', eligible: true, amount: 10000, overtimeHours: 2.0, ekstraMealAmount: 6000 }
       ]
@@ -1264,6 +1264,78 @@ test('Phase 33: SQL v28 fast ingest planner barriers (AS MATERIALIZED, ANALYZE, 
   const commonJs = readText('assets/js/common.js');
   assert.ok(commonJs.includes("code === '57014'") && commonJs.includes('status === 524'));
 });
+
+test('Phase 36: Period Des 2026 (6 Des-5 Jan), flexible 4-tier Ekstra Meal, Lewat Hari overnight adjustment & global dd-mm-yyyy helpers', async () => {
+  const settingsMod = await import('../assets/js/ops-settings-logic.js');
+  const attMod = await import('../assets/js/attendance-logic.js');
+  const opsCoreMod = await import('../assets/js/views/ops-core.js');
+  const commonMod = await import('../assets/js/common.js');
+
+  // 1. Period window: 6 Des YYYY - 5 Jan (YYYY+1) === YYYY-12
+  const decWin = attMod.getStaffPayrollPeriodWindow('2026-12');
+  assert.equal(decWin.startDate, '2026-12-06');
+  assert.equal(decWin.endDate, '2027-01-05');
+  assert.equal(attMod.getStaffPayrollPeriodKeyForDate('2026-12-06'), '2026-12');
+  assert.equal(attMod.getStaffPayrollPeriodKeyForDate('2026-12-25'), '2026-12');
+  assert.equal(attMod.getStaffPayrollPeriodKeyForDate('2027-01-05'), '2026-12');
+  assert.equal(attMod.getStaffPayrollPeriodKeyForDate('2027-01-06'), '2027-01');
+
+  // 2. Flexible 4-tier Ekstra Meal & Saturday 15:00 vs Weekday 17:00
+  const cfg = settingsMod.DEFAULT_OPS_SETTINGS;
+  assert.equal(cfg.attendance.ekstraMealWeekdayStartTime, '17:00');
+  assert.equal(cfg.attendance.ekstraMealSaturdayStartTime, '15:00');
+  assert.equal(settingsMod.calculateEkstraMeal(2, cfg), 6000);
+  assert.equal(settingsMod.calculateEkstraMeal(4, cfg), 12000);
+  assert.equal(settingsMod.calculateEkstraMeal(6, cfg), 20000);
+  assert.equal(settingsMod.calculateEkstraMeal(8, cfg), 30000);
+  assert.equal(settingsMod.calculateEkstraMeal(10, cfg), 40000);
+
+  // Overnight Lewat Hari: Friday check_in 07:20 -> next morning 01:05 => 8.08h OT (6k+6k+8k+10k = 30k)
+  const lhOt = attMod.computeStaffDayOvertimeHours({
+    isOffDay: false,
+    isSaturday: false,
+    checkIn: '07:20:00',
+    checkOut: '01:05:00',
+    isOvernight: true,
+    settings: cfg
+  });
+  assert.equal(lhOt, 8.08);
+  assert.equal(settingsMod.calculateEkstraMeal(lhOt, cfg), 30000);
+
+  // RPC meal hydration recomputes 4-tier ekstra meal + Lewat Hari overlay cleanly
+  const lhMap = new Map([
+    ['ST1001|2026-12-11', { employee_no: 'ST 1001', work_date: '2026-12-11', final_code: 'H', check_in_time: '07:20', check_out_time: '01:05', reason: '[LEWAT_HARI] Lembur muat', is_confirmed: true }]
+  ]);
+  const hydratedMeal = opsCoreMod.hydrateStaffMealRpcPayload({
+    window: {
+      startDate: '2026-12-11',
+      endDate: '2026-12-11',
+      dayMeta: [{ dateStr: '2026-12-11', dayNum: 11, monthNum: 12, dow: 5, dayShort: 'Jum', isSunday: false }]
+    },
+    dailyTotals: [{ dateStr: '2026-12-11', eligibleCount: 0, totalAmount: 0, totalEkstraMealAmount: 0, totalCombinedAmount: 0 }],
+    rows: [{
+      employee_no: 'ST 1001',
+      days: [{ work_date: '2026-12-11', attCode: 'H', check_in: '07:20:00', check_out: '', eligible: false, amount: 0, overtimeHours: 0, ekstraMealAmount: 0 }]
+    }]
+  }, cfg, lhMap);
+  const d11 = hydratedMeal.rows[0].days[0];
+  assert.equal(d11.isLewatHari, true);
+  assert.equal(d11.check_out, '01:05');
+  assert.equal(d11.overtimeHours, 8.08);
+  assert.equal(d11.ekstraMealAmount, 30000);
+  assert.equal(d11.ekstraUnits, 4);
+
+  // 3. UI & dd-mm-yyyy helpers
+  const staffViewsJs = readText('assets/js/views/ops-staff-views.js');
+  assert.ok(staffViewsJs.includes('value="LEWAT_HARI"'));
+  assert.ok(staffViewsJs.includes('resolveNextDayMorningPunch'));
+  assert.equal(commonMod.formatDmyTyping('15122026'), '15-12-2026');
+  assert.equal(commonMod.parseDmyToIso('15-12-2026'), '2026-12-15');
+  assert.equal(commonMod.parseDmyToIso('31-02-2026'), '');
+  const commonJsSrc = readText('assets/js/common.js');
+  assert.ok(commonJsSrc.includes('enhanceDmyDateInputs'));
+});
+
 
 
 

@@ -1475,8 +1475,232 @@ export function initExcelTableFilters(root = typeof document !== 'undefined' ? d
   scanTables();
 }
 
-if (typeof document !== 'undefined' && document.getElementById('admin-shell')) {
-  initExcelTableFilters(document);
+export function formatDmyTyping(raw = '') {
+  const cleaned = String(raw ?? '').replace(/[/.]/g, '-').replace(/[^\d-]/g, '');
+  if (!cleaned) return '';
+  if (cleaned.includes('-')) {
+    const parts = cleaned.split('-');
+    const dd = (parts[0] || '').slice(0, 2);
+    const mm = (parts[1] || '').slice(0, 2);
+    const yyyy = (parts.slice(2).join('') || '').slice(0, 4);
+    if (parts.length >= 3) return `${dd}-${mm}-${yyyy}`;
+    return `${dd}-${mm}`;
+  }
+  const digits = cleaned.slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}-${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
+}
+
+export function parseDmyToIso(raw = '') {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  const dmy = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (dmy) {
+    const d = Number(dmy[1]);
+    const m = Number(dmy[2]);
+    const y = Number(dmy[3]);
+    if (validatedUtcMs(y, m - 1, d) === null) return '';
+    return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+  const iso = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (iso) {
+    const y = Number(iso[1]);
+    const m = Number(iso[2]);
+    const d = Number(iso[3]);
+    if (validatedUtcMs(y, m - 1, d) === null) return '';
+    return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+  return '';
+}
+
+let dmyGlobalObserverStarted = false;
+
+export function enhanceDmyDateInputs(root = document) {
+  if (typeof document === 'undefined' || !root) return;
+  const nativeProtoDesc = typeof HTMLInputElement !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+    : null;
+  const skipSelector = '.dmy-date-wrap, .pkwt-print-sheet, #pkwt-print-stage, .ops-print-preview-canvas, [data-no-dmy-wrap="true"]';
+
+  const wrapSingle = native => {
+    if (!native || native.nodeType !== 1 || native.tagName !== 'INPUT') return;
+    if (String(native.getAttribute('type') || native.type || '').toLowerCase() !== 'date') return;
+    if (native.dataset.dmyBound === '1' || native.classList.contains('dmy-date-native')) return;
+    if (native.closest(skipSelector)) return;
+    const parent = native.parentNode;
+    if (!parent) return;
+
+    native.dataset.dmyBound = '1';
+    const wrap = document.createElement('span');
+    wrap.className = 'dmy-date-wrap';
+
+    const display = document.createElement('input');
+    display.type = 'text';
+    display.className = `${native.className || 'input'} dmy-date-display`.trim();
+    display.placeholder = 'dd-mm-yyyy';
+    display.maxLength = 10;
+    display.autocomplete = 'off';
+    display.setAttribute('inputmode', 'numeric');
+    if (native.getAttribute('aria-label')) display.setAttribute('aria-label', native.getAttribute('aria-label'));
+    if (native.getAttribute('title')) display.setAttribute('title', native.getAttribute('title'));
+
+    const calBtn = document.createElement('button');
+    calBtn.type = 'button';
+    calBtn.className = 'dmy-date-cal-btn';
+    calBtn.tabIndex = -1;
+    calBtn.setAttribute('aria-label', 'Pilih tanggal');
+    calBtn.title = 'Pilih tanggal';
+    calBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>';
+
+    parent.replaceChild(wrap, native);
+    wrap.append(display, calBtn, native);
+
+    native.classList.add('dmy-date-native');
+    native.tabIndex = -1;
+    native.setAttribute('aria-hidden', 'true');
+
+    const getNativeVal = () => (nativeProtoDesc?.get ? nativeProtoDesc.get.call(native) : native.value) || '';
+    const setNativeVal = nextIso => {
+      if (nativeProtoDesc?.set) nativeProtoDesc.set.call(native, nextIso);
+      else native.value = nextIso;
+    };
+
+    let lastCommittedIso = getNativeVal();
+    const syncState = () => {
+      const disabled = Boolean(native.disabled);
+      const readOnly = Boolean(native.readOnly);
+      display.disabled = disabled;
+      display.readOnly = readOnly;
+      calBtn.disabled = disabled || readOnly;
+    };
+    const syncDisplayFromNative = () => {
+      const curIso = getNativeVal();
+      lastCommittedIso = curIso;
+      display.value = curIso ? formatDmyDash(curIso, '') : '';
+      syncState();
+    };
+
+    if (nativeProtoDesc?.get && nativeProtoDesc?.set) {
+      try {
+        Object.defineProperty(native, 'value', {
+          configurable: true,
+          get() {
+            return nativeProtoDesc.get.call(this);
+          },
+          set(val) {
+            nativeProtoDesc.set.call(this, val);
+            syncDisplayFromNative();
+          }
+        });
+      } catch {}
+    }
+
+    syncDisplayFromNative();
+
+    if (typeof MutationObserver !== 'undefined') {
+      const attrObs = new MutationObserver(syncState);
+      attrObs.observe(native, { attributes: true, attributeFilter: ['disabled', 'readonly'] });
+    }
+
+    display.addEventListener('input', () => {
+      const formatted = formatDmyTyping(display.value);
+      if (formatted !== display.value) display.value = formatted;
+      if (!formatted) {
+        setNativeVal('');
+      } else {
+        const iso = parseDmyToIso(formatted);
+        if (iso) setNativeVal(iso);
+      }
+    });
+
+    const commitDisplay = () => {
+      const trimmed = display.value.trim();
+      const prevIso = lastCommittedIso;
+      if (!trimmed) {
+        setNativeVal('');
+        lastCommittedIso = '';
+        if (prevIso !== '') {
+          native.dispatchEvent(new Event('input', { bubbles: true }));
+          native.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        return;
+      }
+      const iso = parseDmyToIso(trimmed);
+      if (iso) {
+        setNativeVal(iso);
+        display.value = formatDmyDash(iso, '');
+        lastCommittedIso = iso;
+        if (iso !== prevIso) {
+          native.dispatchEvent(new Event('input', { bubbles: true }));
+          native.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      } else {
+        display.value = prevIso ? formatDmyDash(prevIso, '') : '';
+      }
+    };
+
+    display.addEventListener('change', commitDisplay);
+    display.addEventListener('keydown', evt => {
+      if (evt.key === 'Enter') {
+        commitDisplay();
+      }
+    });
+
+    native.addEventListener('input', syncDisplayFromNative);
+    native.addEventListener('change', syncDisplayFromNative);
+
+    calBtn.addEventListener('click', evt => {
+      evt.preventDefault();
+      if (display.disabled || display.readOnly) return;
+      try {
+        if (typeof native.showPicker === 'function') native.showPicker();
+        else {
+          native.focus();
+          native.click();
+        }
+      } catch {
+        display.focus();
+      }
+    });
+  };
+
+  if (root.nodeType === 1 && root.tagName === 'INPUT') {
+    wrapSingle(root);
+  }
+  root.querySelectorAll?.('input[type="date"]').forEach(wrapSingle);
+
+  if (!dmyGlobalObserverStarted && typeof MutationObserver !== 'undefined' && document.body) {
+    dmyGlobalObserverStarted = true;
+    const obs = new MutationObserver(mutations => {
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i];
+        if (m.type !== 'childList' || !m.addedNodes.length) continue;
+        for (let j = 0; j < m.addedNodes.length; j++) {
+          const n = m.addedNodes[j];
+          if (!n || n.nodeType !== 1) continue;
+          if (n.classList?.contains('dmy-date-wrap') || n.classList?.contains('dmy-date-display') || n.classList?.contains('dmy-date-cal-btn')) continue;
+          if (n.tagName === 'INPUT') {
+            wrapSingle(n);
+          } else if (n.querySelectorAll) {
+            n.querySelectorAll('input[type="date"]').forEach(wrapSingle);
+          }
+        }
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+  }
+}
+
+if (typeof document !== 'undefined') {
+  if (document.getElementById('admin-shell')) {
+    initExcelTableFilters(document);
+  }
+  if (document.body) {
+    enhanceDmyDateInputs(document);
+  } else if (typeof document.addEventListener === 'function') {
+    document.addEventListener('DOMContentLoaded', () => enhanceDmyDateInputs(document), { once: true });
+  }
 }
 
 

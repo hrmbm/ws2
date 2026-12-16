@@ -293,9 +293,12 @@ export const DEFAULT_OPS_SETTINGS = {
     mealRequireCheckout: true, // wajib memiliki tap masuk & tap pulang lengkap untuk mendapat uang makan
     ekstraMealEnabled: true, // master aktif/nonaktif ekstra meal lembur
     ekstraMealMinHours: 2, // minimal jam lembur untuk blok ekstra meal ke-1
-    ekstraMealFirst2hAmount: 6000, // 2 jam lembur pertama
-    ekstraMealSecond2hAmount: 8000, // 2 jam lembur kedua
-    ekstraMealNext2hAmount: 10000, // 2 jam lembur ketiga & kelipatan 2 jam berikutnya
+    ekstraMealWeekdayStartTime: '17:00', // anchor jam mulai lembur ekstra meal Senin-Jumat
+    ekstraMealSaturdayStartTime: '15:00', // anchor jam mulai lembur ekstra meal Sabtu
+    ekstraMealFirst2hAmount: 6000, // blok 2 jam ke-1 (Sen-Jum 17-19, Sab 15-17)
+    ekstraMealSecond2hAmount: 6000, // blok 2 jam ke-2 (Sen-Jum 19-21, Sab 17-19)
+    ekstraMealThird2hAmount: 8000, // blok 2 jam ke-3 (Sen-Jum 21-23, Sab 19-21)
+    ekstraMealNext2hAmount: 10000, // blok 2 jam ke-4 & kelipatan 2 jam berikutnya (23-01, dst)
     mealPeriodStartDay: 5, // 5 = Jumat (0=Min..6=Sab)
     mealPeriodLengthDays: 7, // 7 hari -> Jumat s/d Kamis
     mealAutoOnManualHadir: false, // jika false, manual H tanpa jam masuk butuh override uang makan atau jam masuk <= batas
@@ -650,9 +653,21 @@ export function normalizeOpsSettings(raw = {}) {
       mealRequireCheckout: att.mealRequireCheckout !== false,
       ekstraMealEnabled: att.ekstraMealEnabled !== false,
       ekstraMealMinHours: sanitizeNum(att.ekstraMealMinHours, defAtt.ekstraMealMinHours, 0.5, 12),
-      ekstraMealFirst2hAmount: Math.round(sanitizeNum(att.ekstraMealFirst2hAmount, defAtt.ekstraMealFirst2hAmount, 0, 1000000)),
-      ekstraMealSecond2hAmount: Math.round(sanitizeNum(att.ekstraMealSecond2hAmount, defAtt.ekstraMealSecond2hAmount, 0, 1000000)),
-      ekstraMealNext2hAmount: Math.round(sanitizeNum(att.ekstraMealNext2hAmount, defAtt.ekstraMealNext2hAmount, 0, 1000000)),
+      ekstraMealWeekdayStartTime: sanitizeTimeHm(att.ekstraMealWeekdayStartTime, defAtt.ekstraMealWeekdayStartTime),
+      ekstraMealSaturdayStartTime: sanitizeTimeHm(att.ekstraMealSaturdayStartTime, defAtt.ekstraMealSaturdayStartTime),
+      ...(() => {
+        const isLegacy3Tier = att.ekstraMealThird2hAmount === undefined && Number(att.ekstraMealSecond2hAmount) === 8000;
+        return {
+          ekstraMealFirst2hAmount: Math.round(sanitizeNum(att.ekstraMealFirst2hAmount, defAtt.ekstraMealFirst2hAmount, 0, 1000000)),
+          ekstraMealSecond2hAmount: isLegacy3Tier
+            ? defAtt.ekstraMealSecond2hAmount
+            : Math.round(sanitizeNum(att.ekstraMealSecond2hAmount, defAtt.ekstraMealSecond2hAmount, 0, 1000000)),
+          ekstraMealThird2hAmount: isLegacy3Tier
+            ? defAtt.ekstraMealThird2hAmount
+            : Math.round(sanitizeNum(att.ekstraMealThird2hAmount, defAtt.ekstraMealThird2hAmount, 0, 1000000)),
+          ekstraMealNext2hAmount: Math.round(sanitizeNum(att.ekstraMealNext2hAmount, defAtt.ekstraMealNext2hAmount, 0, 1000000))
+        };
+      })(),
       mealPeriodStartDay: Math.round(sanitizeNum(att.mealPeriodStartDay, defAtt.mealPeriodStartDay, 0, 6)),
       mealPeriodLengthDays: Math.round(sanitizeNum(att.mealPeriodLengthDays, defAtt.mealPeriodLengthDays, 1, 14)),
       mealAutoOnManualHadir: Boolean(att.mealAutoOnManualHadir),
@@ -790,11 +805,18 @@ export function normalizeOpsSettings(raw = {}) {
 }
 
 export function calculateEkstraMeal(overtimeHours = 0, settingsOrAttCfg = DEFAULT_OPS_SETTINGS) {
-  const att = settingsOrAttCfg?.attendance
+  const isWrapped = Boolean(settingsOrAttCfg?.attendance);
+  const rawAtt = isWrapped
+    ? settingsOrAttCfg.attendance
+    : (settingsOrAttCfg && typeof settingsOrAttCfg === 'object' ? settingsOrAttCfg : {});
+  const att = isWrapped
     ? normalizeOpsSettings(settingsOrAttCfg).attendance
     : {
         ...DEFAULT_OPS_SETTINGS.attendance,
-        ...(settingsOrAttCfg && typeof settingsOrAttCfg === 'object' ? settingsOrAttCfg : {})
+        ...rawAtt,
+        ...(rawAtt.ekstraMealThird2hAmount === undefined && Number(rawAtt.ekstraMealSecond2hAmount) === 8000
+          ? { ekstraMealSecond2hAmount: 6000, ekstraMealThird2hAmount: 8000 }
+          : {})
       };
   if (att.ekstraMealEnabled === false) return 0;
   const h = Number(overtimeHours);
@@ -803,11 +825,13 @@ export function calculateEkstraMeal(overtimeHours = 0, settingsOrAttCfg = DEFAUL
   const blocks = 1 + Math.floor((h - minHours + 1e-9) / 2);
   if (blocks <= 0) return 0;
   const first2h = Math.round(Number(att.ekstraMealFirst2hAmount ?? 6000));
-  const second2h = Math.round(Number(att.ekstraMealSecond2hAmount ?? 8000));
+  const second2h = Math.round(Number(att.ekstraMealSecond2hAmount ?? 6000));
+  const third2h = Math.round(Number(att.ekstraMealThird2hAmount ?? 8000));
   const next2h = Math.round(Number(att.ekstraMealNext2hAmount ?? 10000));
   if (blocks === 1) return first2h;
   if (blocks === 2) return first2h + second2h;
-  return first2h + second2h + (blocks - 2) * next2h;
+  if (blocks === 3) return first2h + second2h + third2h;
+  return first2h + second2h + third2h + (blocks - 3) * next2h;
 }
 
 export function calculateEkstraMealUnits(day = {}, settingsOrAttCfg = DEFAULT_OPS_SETTINGS) {
@@ -831,11 +855,13 @@ export function calculateEkstraMealUnits(day = {}, settingsOrAttCfg = DEFAULT_OP
   }
 
   const first2h = Math.max(1, Math.round(Number(att.ekstraMealFirst2hAmount ?? 6000)));
-  const second2h = Math.max(1, Math.round(Number(att.ekstraMealSecond2hAmount ?? 8000)));
+  const second2h = Math.max(1, Math.round(Number(att.ekstraMealSecond2hAmount ?? 6000)));
+  const third2h = Math.max(1, Math.round(Number(att.ekstraMealThird2hAmount ?? 8000)));
   const next2h = Math.max(1, Math.round(Number(att.ekstraMealNext2hAmount ?? 10000)));
   if (amt <= first2h) return 1;
   if (amt <= first2h + second2h) return 2;
-  return 2 + Math.max(1, Math.round((amt - first2h - second2h) / next2h));
+  if (amt <= first2h + second2h + third2h) return 3;
+  return 3 + Math.max(1, Math.round((amt - first2h - second2h - third2h) / next2h));
 }
 
 export function formatStaffMealCellBadge(day = {}, settingsOrAttCfg = DEFAULT_OPS_SETTINGS) {

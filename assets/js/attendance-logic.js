@@ -1984,15 +1984,18 @@ export function getWeeklyMealPeriodWindow(anchorDateIso = '2026-11-06', settings
   };
 }
 
-export function getStaffPayrollPeriodWindow(periodKey = '2026-11', settings = DEFAULT_OPS_SETTINGS) {
+export function getStaffPayrollPeriodWindow(periodKey = '2026-12', settings = DEFAULT_OPS_SETTINGS) {
   const cfg = normalizeOpsSettings(settings).attendance;
   const match = String(periodKey || '').match(/^(\d{4})-(\d{2})$/);
   const year = match ? Number(match[1]) : 2026;
-  const month = match ? Number(match[2]) : 11;
-  const startMonth = month === 1 ? 12 : month - 1;
-  const startYear = month === 1 ? year - 1 : year;
-  const startDate = `${startYear}-${pad2(startMonth)}-${pad2(cfg.cutoffStartDay)}`;
-  const endDate = `${year}-${pad2(month)}-${pad2(cfg.cutoffEndDay)}`;
+  const month = match ? Number(match[2]) : 12;
+  const startDay = Number(cfg.cutoffStartDay || 6);
+  const endDay = Number(cfg.cutoffEndDay || 5);
+  const spansNextMonth = startDay > endDay;
+  const endMonth = spansNextMonth ? (month === 12 ? 1 : month + 1) : month;
+  const endYear = spansNextMonth && month === 12 ? year + 1 : year;
+  const startDate = `${year}-${pad2(month)}-${pad2(startDay)}`;
+  const endDate = `${endYear}-${pad2(endMonth)}-${pad2(endDay)}`;
 
   const dates = [];
   const dayMeta = [];
@@ -2032,8 +2035,8 @@ export function getStaffPayrollPeriodKeyForDate(isoDate = '2026-12-09', settings
   const day = Number(m[3]);
   const startDay = Number(cfg.cutoffStartDay || 6);
   const endDay = Number(cfg.cutoffEndDay || 5);
-  if (startDay > endDay && day >= startDay) {
-    return shiftMonthKey(baseKey, 1);
+  if (startDay > endDay && day <= endDay) {
+    return shiftMonthKey(baseKey, -1);
   }
   return baseKey;
 }
@@ -2160,8 +2163,11 @@ export function processStaffAttendancePeriod({
 
       const uploadedIn = ev?.check_in || '';
       const uploadedOut = ev?.check_out || '';
-      const checkIn = uploadedIn || normalizeTimeString(review?.check_in_time || '') || '';
-      const checkOut = uploadedOut || normalizeTimeString(review?.check_out_time || '') || '';
+      const isLewatHari = /\[LEWAT_HARI\]/i.test(String(review?.reason || ''));
+      const reviewIn = normalizeTimeString(review?.check_in_time || '');
+      const reviewOut = normalizeTimeString(review?.check_out_time || '');
+      const checkIn = (isLewatHari && reviewIn) ? reviewIn : (uploadedIn || reviewIn || '');
+      const checkOut = (isLewatHari && reviewOut) ? reviewOut : (uploadedOut || reviewOut || '');
       const reholzOntime = (isReholzEmp || isReholzEmployeeRecord(emp, ev)) && isReholzKetOntime(ev);
 
       const rawArrivalEval = checkIn
@@ -2186,6 +2192,7 @@ export function processStaffAttendancePeriod({
             checkOutTime: checkOut,
             scheduleEnd: schedule.endTime,
             workDate: dateStr,
+            isOvernight: isLewatHari,
             settings: cfg
           })
         : null;
@@ -2311,7 +2318,9 @@ export function processStaffAttendancePeriod({
             isSaturday: schedule.isSaturday,
             checkIn,
             checkOut,
-            scheduleEnd: schedule.endTime
+            scheduleEnd: schedule.endTime,
+            isOvernight: isLewatHari,
+            settings: cfg
           });
       const exBlocksEkstra = mealEx?.mode === 'none' && !mealEx.includeEkstraMeal;
       const hasCompletePunchForOt = attCfg.mealRequireCheckout === false || Boolean(checkIn && checkOut);
@@ -2327,6 +2336,8 @@ export function processStaffAttendancePeriod({
         isOffDay,
         isSunday: meta.isSunday,
         isHoliday,
+        isLewatHari,
+        isOvernight: isLewatHari,
         check_in: checkIn,
         check_out: checkOut,
         uploaded_check_in: uploadedIn,
@@ -2480,8 +2491,11 @@ export function processStaffMealAllowanceReport({
       const ev = eventMap.get(`${nikKey}|${dateStr}`);
       const review = reviewMap.get(`${nikKey}|${dateStr}`);
       const override = mealOvMap.get(`${nikKey}|${dateStr}`) || null;
-      const checkIn = ev?.check_in || normalizeTimeString(review?.check_in_time || '') || '';
-      const checkOut = ev?.check_out || normalizeTimeString(review?.check_out_time || '') || '';
+      const isLewatHari = /\[LEWAT_HARI\]/i.test(String(review?.reason || ''));
+      const revIn = normalizeTimeString(review?.check_in_time || '');
+      const revOut = normalizeTimeString(review?.check_out_time || '');
+      const checkIn = (isLewatHari && revIn) ? revIn : (ev?.check_in || revIn || '');
+      const checkOut = (isLewatHari && revOut) ? revOut : (ev?.check_out || revOut || '');
       const reholzOntime = (isReholzEmp || isReholzEmployeeRecord(emp, ev)) && isReholzKetOntime(ev);
       const hasPlannedCt = Boolean(empPlannedCt && empPlannedCt.has(dateStr));
 
@@ -2526,6 +2540,7 @@ export function processStaffMealAllowanceReport({
             checkOutTime: checkOut,
             scheduleEnd: schedule.endTime,
             workDate: dateStr,
+            isOvernight: isLewatHari,
             settings: cfg
           })
         : null;
@@ -2577,7 +2592,9 @@ export function processStaffMealAllowanceReport({
             isSaturday: schedule.isSaturday,
             checkIn,
             checkOut,
-            scheduleEnd: schedule.endTime
+            scheduleEnd: schedule.endTime,
+            isOvernight: isLewatHari,
+            settings: cfg
           });
       const exBlocksEkstra = mealEx?.mode === 'none' && !mealEx.includeEkstraMeal;
       const hasCompletePunchForOt = attCfg.mealRequireCheckout === false || Boolean(checkIn && checkOut);
@@ -2610,6 +2627,8 @@ export function processStaffMealAllowanceReport({
         isSunday: meta.dow === 0,
         isHoliday,
         isOffDay,
+        isLewatHari,
+        isOvernight: isLewatHari,
         check_in: checkIn,
         check_out: checkOut,
         scheduleStart: schedule.startTime,
@@ -3028,21 +3047,26 @@ export function computeStaffDayOvertimeHours({
   checkIn = '',
   checkOut = '',
   scheduleEnd = '17:00',
-  ekstraAnchorEnd = ''
+  ekstraAnchorEnd = '',
+  isOvernight = false,
+  settings = null
 } = {}) {
   let outSec = timeToSeconds(checkOut);
   const inSec = timeToSeconds(checkIn);
   if (inSec === null || outSec === null) return 0;
-  if (outSec < 6 * 3600 && inSec >= 6 * 3600) {
+  if (isOvernight ? (outSec <= inSec || outSec < 12 * 3600) : (outSec < 6 * 3600 && inSec >= 6 * 3600)) {
     outSec += 86400;
   }
   if (isOffDay) {
     if (outSec <= inSec) return 0;
     return Math.round(((outSec - inSec) / 3600) * 100) / 100;
   }
-  // Hari Sabtu maupun Senin-Jumat Ekstra Meal dihitung mulai anchor 17:00
-  // (19:00 = 2j -> 6rb, 21:00 = 4j -> +8rb, 23:00 = 6j -> +10rb, +2j stlh 23:00 = +10rb)
-  const effectiveAnchor = ekstraAnchorEnd || (isSaturday ? '17:00' : scheduleEnd);
+  const attCfg = settings?.attendance
+    ? normalizeSettingsFast(settings).attendance
+    : (settings && typeof settings === 'object' ? settings : DEFAULT_OPS_SETTINGS.attendance);
+  const satStart = attCfg?.ekstraMealSaturdayStartTime || '15:00';
+  const wdStart = attCfg?.ekstraMealWeekdayStartTime || scheduleEnd || '17:00';
+  const effectiveAnchor = ekstraAnchorEnd || (isSaturday ? satStart : wdStart);
   const endSec = timeToSeconds(effectiveAnchor);
   if (endSec === null || outSec <= endSec) return 0;
   return Math.round(((outSec - endSec) / 3600) * 100) / 100;
@@ -3275,7 +3299,11 @@ export function resolveStaffDayMealEligibility({
     }
     const satCutoff = normalizeTimeString(`${attCfg.saturdayMealCutoffTime || '15:00'}:00`);
     const satCutoffSec = timeToSeconds(satCutoff);
-    const outSec = timeToSeconds(checkOut);
+    const inSecSat = timeToSeconds(checkIn);
+    let outSec = timeToSeconds(checkOut);
+    if (outSec !== null && (departureEval?.isOvernight || (outSec < 12 * 3600 && inSecSat !== null && outSec < inSecSat))) {
+      outSec += 86400;
+    }
     const satPresent = Boolean(checkIn || checkOut || (attCode === 'H' && attCfg.mealAutoOnManualHadir));
     if (attCfg.saturdayMealRequireCutoff === false && satPresent) {
       if (saturdayAmount <= 0) {
@@ -3288,7 +3316,7 @@ export function resolveStaffDayMealEligibility({
         reason: customHint || `Sabtu hadir (Tanpa batas jam pulang · Rp ${saturdayAmount.toLocaleString('id-ID')})`
       };
     }
-    if (outSec !== null && satCutoffSec !== null && outSec >= satCutoffSec) {
+    if (departureEval?.isSaturdayMealEligible || (outSec !== null && satCutoffSec !== null && outSec >= satCutoffSec)) {
       if (saturdayAmount <= 0) {
         return { eligible: false, overridden: false, amount: 0, reason: customHint || 'Tarif Khusus Sabtu Rp 0' };
       }
@@ -3313,7 +3341,11 @@ export function resolveStaffDayMealEligibility({
   if (attCfg.earlyLeaveMealForfeitEnabled !== false) {
     const earlyCutoff = normalizeTimeString(`${attCfg.earlyLeaveMealCutoffTime || '15:00'}:00`);
     const earlyCutoffSec = timeToSeconds(earlyCutoff);
-    const outSec = timeToSeconds(checkOut);
+    const inSecWd = timeToSeconds(checkIn);
+    let outSec = timeToSeconds(checkOut);
+    if (outSec !== null && (departureEval?.isOvernight || (outSec < 12 * 3600 && inSecWd !== null && outSec < inSecWd))) {
+      outSec += 86400;
+    }
     if (outSec !== null && earlyCutoffSec !== null && outSec < earlyCutoffSec) {
       return {
         eligible: false,
@@ -3351,15 +3383,18 @@ export function evaluateStaffDepartureStatus({
   checkOutTime = '',
   scheduleEnd = '17:00',
   workDate = '',
+  isOvernight = false,
   settings = DEFAULT_OPS_SETTINGS
 } = {}) {
   const cfg = normalizeSettingsFast(settings).attendance;
   const normOut = normalizeTimeString(checkOutTime);
   const endSec = timeToSeconds(scheduleEnd);
   if (!normOut || endSec === null) {
-    return { hasPunch: false, isEarlyLeave: false, isEarlyMealForfeit: false, isSaturdayMealEligible: false, code: '' };
+    return { hasPunch: false, isEarlyLeave: false, isEarlyMealForfeit: false, isSaturdayMealEligible: false, isOvernight: false, code: '' };
   }
-  const outSec = timeToSeconds(normOut);
+  let outSec = timeToSeconds(normOut);
+  const effOvernight = Boolean(isOvernight && outSec < 12 * 3600);
+  if (effOvernight) outSec += 86400;
   const thrSec = Math.max(0, Math.round(Number(cfg.earlyLeaveThresholdMinutes ?? 1))) * 60;
   const isEarlyLeave = thrSec === 0 ? (outSec < endSec) : (outSec <= endSec - thrSec);
   const dow = workDate ? new Date(`${workDate}T00:00:00Z`).getUTCDay() : null;
@@ -3372,6 +3407,7 @@ export function evaluateStaffDepartureStatus({
     isEarlyLeave,
     isEarlyMealForfeit,
     isSaturdayMealEligible,
+    isOvernight: Boolean(isOvernight),
     code: isEarlyLeave ? 'PA' : 'H',
     earlyCutoffSec: endSec - thrSec
   };

@@ -3,16 +3,18 @@ import {
   PA_ASPECTS,
   PA_ABSENCE_FIELDS,
   PA_WARNING_TYPES,
-  PA_MONTH_NAMES_DISPLAY,
+  PA_DEFAULT_HRD_REVIEWER,
   calculateDisciplineScore,
   aggregateOneYearAttendanceForEmployee,
   buildPaRecordSummary,
   clampAspectScore,
-  suggestPaStepFromScore
+  suggestPaStepFromScore,
+  toProperCaseName
 } from '../pa-logic.js?v=20261124-hrga-workspace-22';
 import {
   compactNik,
-  normKey
+  normKey,
+  getStaffPayrollPeriodWindow
 } from '../attendance-logic.js?v=20261124-hrga-workspace-22';
 import {
   isEmployeeActive,
@@ -26,12 +28,16 @@ import {
   loadMonthlyAttendanceRecaps,
   loadPerformanceAppraisals,
   savePerformanceAppraisal,
+  loadPaEvaluatorMappings,
   getAllKnownEmployees,
   callStaffComputedRpc,
   showInlineBanner,
   esc,
   loadDriverReportsModule
 } from './ops-core.js?v=20261124-hrga-workspace-22';
+
+let _paXlsxClientModP = null;
+const loadPaXlsxClientModule = () => (_paXlsxClientModP ??= import('../pa-xlsx-client.js?v=20261124-hrga-workspace-22'));
 
 const PA_STATUS_META = {
   empty: { label: 'Belum Dinilai', cls: 'pa-st-empty' },
@@ -529,16 +535,6 @@ function buildPaStandalonePrintStyle() {
   `;
 }
 
-async function getSupabaseAccessToken(ctx) {
-  if (!ctx?.supabase?.auth || typeof ctx.supabase.auth.getSession !== 'function') return '';
-  try {
-    const res = await ctx.supabase.auth.getSession();
-    return String(res?.data?.session?.access_token || '').trim();
-  } catch {
-    return '';
-  }
-}
-
 function triggerBlobDownload(blob, fileName = 'Performance_Appraisal.xlsx') {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -550,50 +546,22 @@ function triggerBlobDownload(blob, fileName = 'Performance_Appraisal.xlsx') {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-async function exportPaRecordsToMasterXlsx(host, ctx, records = [], fileName = '') {
+async function exportPaRecordsToMasterXlsx(host, records = [], fileName = '') {
   const cleanRecords = (Array.isArray(records) ? records : [records]).filter(Boolean);
   if (!cleanRecords.length) {
     showInlineBanner(host, 'Tidak ada data Performance Appraisal untuk diekspor.', 'error');
     return;
   }
-  const token = await getSupabaseAccessToken(ctx);
-  if (!token) {
-    showInlineBanner(
-      host,
-      'Ekspor file Excel Master Form PA (.xlsx) memerlukan sesi login aktif Supabase untuk verifikasi server.',
-      'error'
-    );
-    return;
-  }
-
   try {
-    const res = await fetch('./api/pa/export-xlsx', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        records: cleanRecords,
-        fileName: fileName || undefined
-      })
-    });
-    if (!res.ok) {
-      let errMsg = `HTTP ${res.status}`;
-      try {
-        const errJson = await res.json();
-        if (errJson?.error) errMsg = errJson.error;
-      } catch {}
-      throw new Error(errMsg);
-    }
-    const blob = await res.blob();
+    const { generateMasterPaXlsxBlob } = await loadPaXlsxClientModule();
+    const blob = await generateMasterPaXlsxBlob(cleanRecords);
     const fallbackName = cleanRecords.length === 1
       ? `PA_${cleanRecords[0].appraisal_year || 2026}_${cleanRecords[0].employee_no || ''}_${cleanRecords[0].employee_name || 'Karyawan'}.xlsx`
       : `PA_Batch_${cleanRecords[0].appraisal_year || 2026}_${cleanRecords.length}_Karyawan.xlsx`;
     triggerBlobDownload(blob, (fileName || fallbackName).replace(/[^A-Za-z0-9._-]+/g, '_'));
     showInlineBanner(host, `File Excel Master PA (${cleanRecords.length} karyawan) berhasil diunduh.`, 'ok');
   } catch (err) {
-    showInlineBanner(host, `Gagal mengekspor Master Form PA (.xlsx): ${formatAppError(err, 'Periksa koneksi server')}`, 'error');
+    showInlineBanner(host, `Gagal mengekspor Master Form PA (.xlsx): ${formatAppError(err, 'Gagal memproses template Excel')}`, 'error');
   }
 }
 
@@ -604,19 +572,23 @@ export async function renderStaffPerformanceAppraisalView(host, ctx) {
   const deptFilter = host.dataset.paDept || 'ALL';
   const statusFilter = host.dataset.paStatus || 'ALL';
   const searchQuery = String(host.dataset.paQuery || '').trim();
+  const activeCard = host.dataset.paCard === 'manual' ? 'manual' : 'conclusion';
+  host.dataset.paCard = activeCard;
 
   const useLiveRpc = !ctx.isDemoMode && typeof ctx.supabase?.rpc === 'function';
-  const [state, monthlyRecaps, paRecords, decRpcRes] = await Promise.all([
-    loadOpsState(ctx, false, { domain: 'attendance' }),
+  const decWindow = getStaffPayrollPeriodWindow(`${currentYear}-12`);
+  const [state, evaluatorMappings, monthlyRecaps, paRecords, decRpcRes] = await Promise.all([
+    loadOpsState(ctx, false, { domain: ctx.isDemoMode ? 'attendance' : 'settings' }),
+    loadPaEvaluatorMappings(ctx),
     loadMonthlyAttendanceRecaps(ctx, { year: currentYear }),
     loadPerformanceAppraisals(ctx, { year: currentYear }),
     useLiveRpc
-      ? callStaffComputedRpc(ctx.supabase, {
-          startDate: `${currentYear}-12-06`,
-          endDate: `${currentYear}-12-31`,
+      ? Promise.resolve(callStaffComputedRpc(ctx.supabase, {
+          startDate: decWindow.startDate,
+          endDate: decWindow.endDate,
           entity: 'ALL',
           mode: 'report'
-        }).catch(() => null)
+        })).then(r => r, () => null)
       : Promise.resolve(null)
   ]);
 
@@ -658,7 +630,8 @@ export async function renderStaffPerformanceAppraisalView(host, ctx) {
     const summary = buildPaRecordSummary(
       saved ? { ...saved, appraisal_year: currentYear } : { appraisal_year: currentYear, status: 'empty' },
       emp,
-      oneYearAtt
+      oneYearAtt,
+      evaluatorMappings
     );
     const hasSaved = Boolean(saved);
     const displayStatus = hasSaved ? (saved.status || 'draft') : 'empty';
@@ -710,7 +683,132 @@ export async function renderStaffPerformanceAppraisalView(host, ctx) {
   for (const r of (monthlyRecaps || [])) {
     if (Number(r.month) >= 1 && Number(r.month) <= 11) monthsCoveredSet.add(Number(r.month));
   }
-  const janNovLabels = [...monthsCoveredSet].sort((a, b) => a - b).map(m => PA_MONTH_NAMES_DISPLAY[m - 1]);
+
+  const formatScoreCell = val => (val !== null && val !== undefined && val !== '' ? String(val) : '—');
+  const conclusionRowsHtml = filteredEntries.length
+    ? filteredEntries.map((entry, idx) => {
+        const s = entry.summary;
+        return `
+          <tr data-pa-nik="${esc(entry.nikKey)}">
+            <td class="num">${idx + 1}</td>
+            <td><strong>${esc(s.employee_name || '-')}</strong></td>
+            <td><code>${esc(s.employee_no || '-')}</code></td>
+            <td>${esc(s.department || '-')}</td>
+            <td class="num">${formatScoreCell(s.aspect_1)}</td>
+            <td class="num">${formatScoreCell(s.aspect_2)}</td>
+            <td class="num">${formatScoreCell(s.aspect_3)}</td>
+            <td class="num">${formatScoreCell(s.aspect_4)}</td>
+            <td class="num">${formatScoreCell(s.aspect_5)}</td>
+            <td class="num"><strong>${formatScoreCell(s.aspect_6)}</strong></td>
+            <td class="num"><strong>${formatScoreCell(s.total_score)}</strong></td>
+            <td>${esc(s.penilai_1 || '')}</td>
+            <td>${esc(s.penilai_2 || '')}</td>
+            <td>${getPaStatusBadgeHtml(entry.displayStatus)}</td>
+            <td>
+              <div class="pa-concl-actions">
+                <button type="button" class="btn btn-sm btn-secondary pa-concl-edit" data-pa-nik="${esc(entry.nikKey)}">Edit</button>
+                <button type="button" class="btn btn-sm btn-ghost pa-concl-xlsx" data-pa-nik="${esc(entry.nikKey)}">Excel</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('')
+    : '<tr><td colspan="15" class="empty">Tidak ada data karyawan.</td></tr>';
+
+  const manualCardHtml = `
+    <div class="pa-admin-split">
+      <div class="card ops-card pa-roster-card">
+        <div class="ops-head" style="margin-bottom:8px;">
+          <div>
+            <h3>Daftar Karyawan (${filteredEntries.length})</h3>
+          </div>
+        </div>
+        <div class="table-wrap pa-roster-table-wrap">
+          <table class="data-table pa-roster-table" data-no-filter="true">
+            <thead>
+              <tr>
+                <th>Karyawan</th>
+                <th>Dept</th>
+                <th class="num">A1–A5</th>
+                <th class="num">Disiplin</th>
+                <th class="num">Total</th>
+                <th>Step</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="paRosterTbody">
+              ${filteredEntries.length
+                ? filteredEntries.map(entry => {
+                    const s = entry.summary;
+                    const isSel = activeEntry && activeEntry.nikKey === entry.nikKey;
+                    const a15Text = s.user_complete ? String(s.user_subtotal) : `${s.user_subtotal}*`;
+                    return `
+                      <tr class="pa-roster-row ${isSel ? 'is-selected' : ''}" data-pa-nik="${esc(entry.nikKey)}">
+                        <td>
+                          <div class="pa-roster-name">${esc(s.employee_name || '-')}</div>
+                          <div class="pa-roster-sub">${esc(s.employee_no || '-')} · ${esc(s.position || '-')}</div>
+                        </td>
+                        <td>${esc(s.department || '-')}</td>
+                        <td class="num">${esc(a15Text)}</td>
+                        <td class="num"><strong>${s.aspect_6 ?? '-'}</strong></td>
+                        <td class="num"><strong>${s.total_score ?? '-'}</strong></td>
+                        <td>${esc(s.step_plus || '-')}</td>
+                        <td>${getPaStatusBadgeHtml(entry.displayStatus)}</td>
+                      </tr>
+                    `;
+                  }).join('')
+                : '<tr><td colspan="7" class="empty">Tidak ada data.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="pa-detail-col" id="paDetailPane">
+        ${activeEntry ? renderPaDetailPaneHtml(activeEntry) : `
+          <div class="card ops-card">
+            <p class="ops-sub">Belum ada karyawan terpilih.</p>
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+
+  const conclusionCardHtml = `
+    <div class="card ops-card">
+      <div class="ops-head" style="margin-bottom:10px;">
+        <div>
+          <h3>PA Conclusion (${filteredEntries.length})</h3>
+        </div>
+        <div class="ops-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="paConclPrintBatchBtn">Print Batch (Legal)</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table pa-conclusion-table">
+          <thead>
+            <tr>
+              <th class="num">No</th>
+              <th>Nama</th>
+              <th>NIK</th>
+              <th>Dept</th>
+              <th class="num">A1</th>
+              <th class="num">A2</th>
+              <th class="num">A3</th>
+              <th class="num">A4</th>
+              <th class="num">A5</th>
+              <th class="num">A6</th>
+              <th class="num">Total Poin</th>
+              <th>Penilai I</th>
+              <th>Penilai II</th>
+              <th>Status</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="paConclusionTbody">${conclusionRowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
 
   host.innerHTML = `
     <div class="ops-stack">
@@ -718,13 +816,9 @@ export async function renderStaffPerformanceAppraisalView(host, ctx) {
         <div class="ops-head">
           <div>
             <h2>Performance Appraisal (${currentYear})</h2>
-            <p class="ops-sub">
-              Rekap Jan–Nov HRMS: ${janNovLabels.length ? `${monthsCoveredSet.size} / 11 bulan` : 'Belum tersedia'} · Des Workspace: mulai 6 Des
-            </p>
           </div>
           <div class="ops-actions">
             <a class="btn btn-ghost btn-sm" href="./pa/" target="_blank" rel="noopener">Buka Portal /PA ↗</a>
-            <button type="button" class="btn btn-secondary btn-sm" id="paRecalcDisciplineBtn">Hitung Ulang Disiplin (Jan–Des)</button>
             <button type="button" class="btn btn-primary btn-sm" id="paExportBatchBtn">Export Batch Excel (.xlsx)</button>
           </div>
         </div>
@@ -787,93 +881,100 @@ export async function renderStaffPerformanceAppraisalView(host, ctx) {
             <input type="search" class="input" id="paSearchInput" placeholder="Nama / NIK / Jabatan..." value="${esc(searchQuery)}">
           </label>
         </div>
-      </div>
 
-      <div class="pa-admin-split">
-        <div class="card ops-card pa-roster-card">
-          <div class="ops-head" style="margin-bottom:8px;">
-            <div>
-              <h3>Daftar Karyawan (${filteredEntries.length})</h3>
-            </div>
-          </div>
-          <div class="table-wrap pa-roster-table-wrap">
-            <table class="data-table pa-roster-table">
-              <thead>
-                <tr>
-                  <th>Karyawan</th>
-                  <th>Dept</th>
-                  <th class="num">A1–A5</th>
-                  <th class="num">Disiplin</th>
-                  <th class="num">Total</th>
-                  <th>Step</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="paRosterTbody">
-                ${filteredEntries.length
-                  ? filteredEntries.map(entry => {
-                      const s = entry.summary;
-                      const isSel = activeEntry && activeEntry.nikKey === entry.nikKey;
-                      const a15Text = s.user_complete ? String(s.user_subtotal) : `${s.user_subtotal}*`;
-                      return `
-                        <tr class="pa-roster-row ${isSel ? 'is-selected' : ''}" data-pa-nik="${esc(entry.nikKey)}">
-                          <td>
-                            <div class="pa-roster-name">${esc(s.employee_name || '-')}</div>
-                            <div class="pa-roster-sub">${esc(s.employee_no || '-')} · ${esc(s.position || '-')}</div>
-                          </td>
-                          <td>${esc(s.department || '-')}</td>
-                          <td class="num">${esc(a15Text)}</td>
-                          <td class="num"><strong>${s.aspect_6 ?? '-'}</strong></td>
-                          <td class="num"><strong>${s.total_score ?? '-'}</strong></td>
-                          <td>${esc(s.step_plus || '-')}</td>
-                          <td>${getPaStatusBadgeHtml(entry.displayStatus)}</td>
-                        </tr>
-                      `;
-                    }).join('')
-                  : '<tr><td colspan="7" class="empty">Tidak ada data.</td></tr>'}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="pa-detail-col" id="paDetailPane">
-          ${activeEntry ? renderPaDetailPaneHtml(activeEntry) : `
-            <div class="card ops-card">
-              <p class="ops-sub">Belum ada karyawan terpilih.</p>
-            </div>
-          `}
+        <div class="drv-report-cards" role="tablist" aria-label="Tampilan Performance Appraisal">
+          <button type="button" class="drv-report-card ${activeCard === 'conclusion' ? 'is-active' : ''}" data-pa-card="conclusion">
+            <div class="drv-report-card-eyebrow">RINGKASAN</div>
+            <div class="drv-report-card-title">PA Conclusion</div>
+            <div class="drv-report-card-meta">${filteredEntries.length} karyawan · Poin per aspek, Total, Penilai I &amp; II</div>
+          </button>
+          <button type="button" class="drv-report-card ${activeCard === 'manual' ? 'is-active' : ''}" data-pa-card="manual">
+            <div class="drv-report-card-eyebrow">EDITOR &amp; PREVIEW</div>
+            <div class="drv-report-card-title">Penyesuaian Manual</div>
+            <div class="drv-report-card-meta">Ubah skor, absensi, penilai, preview &amp; cetak Master Form</div>
+          </button>
         </div>
       </div>
+
+      ${activeCard === 'manual' ? manualCardHtml : conclusionCardHtml}
     </div>
   `;
 
-  // Filter bindings
+  host.querySelectorAll('.drv-report-card[data-pa-card]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const nextCard = btn.dataset.paCard === 'manual' ? 'manual' : 'conclusion';
+      if (nextCard === host.dataset.paCard) return;
+      host.dataset.paCard = nextCard;
+      void renderStaffPerformanceAppraisalView(host, ctx);
+    });
+  });
+
   host.querySelector('#paYearFilter')?.addEventListener('change', e => {
     host.dataset.paYear = e.target.value || '2026';
-    renderStaffPerformanceAppraisalView(host, ctx);
+    void renderStaffPerformanceAppraisalView(host, ctx);
   });
   host.querySelector('#paEntityFilter')?.addEventListener('change', e => {
     host.dataset.paEntity = e.target.value || 'ALL';
-    renderStaffPerformanceAppraisalView(host, ctx);
+    void renderStaffPerformanceAppraisalView(host, ctx);
   });
   host.querySelector('#paDeptFilter')?.addEventListener('change', e => {
     host.dataset.paDept = e.target.value || 'ALL';
-    renderStaffPerformanceAppraisalView(host, ctx);
+    void renderStaffPerformanceAppraisalView(host, ctx);
   });
   host.querySelector('#paStatusFilter')?.addEventListener('change', e => {
     host.dataset.paStatus = e.target.value || 'ALL';
-    renderStaffPerformanceAppraisalView(host, ctx);
+    void renderStaffPerformanceAppraisalView(host, ctx);
   });
   let searchTimer = null;
   host.querySelector('#paSearchInput')?.addEventListener('input', e => {
     host.dataset.paQuery = e.target.value || '';
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => renderStaffPerformanceAppraisalView(host, ctx), 180);
+    searchTimer = setTimeout(() => void renderStaffPerformanceAppraisalView(host, ctx), 180);
   });
 
-  // Roster row click
-  host.querySelectorAll('.pa-roster-row').forEach(tr => {
-    tr.addEventListener('click', () => {
+  host.querySelector('#paExportBatchBtn')?.addEventListener('click', async () => {
+    const recordsToExport = filteredEntries.map(e => e.summary);
+    await exportPaRecordsToMasterXlsx(host, recordsToExport);
+  });
+
+  if (activeCard === 'conclusion') {
+    const conclTbody = host.querySelector('#paConclusionTbody');
+    conclTbody?.addEventListener('click', async ev => {
+      const editBtn = ev.target.closest('.pa-concl-edit');
+      if (editBtn) {
+        host.dataset.paSelectedNik = editBtn.dataset.paNik || '';
+        host.dataset.paCard = 'manual';
+        await renderStaffPerformanceAppraisalView(host, ctx);
+        return;
+      }
+      const xlsxBtn = ev.target.closest('.pa-concl-xlsx');
+      if (xlsxBtn) {
+        const matched = filteredEntries.find(e => e.nikKey === xlsxBtn.dataset.paNik);
+        if (matched) await exportPaRecordsToMasterXlsx(host, [matched.summary]);
+      }
+    });
+
+    host.querySelector('#paConclPrintBatchBtn')?.addEventListener('click', async () => {
+      if (!filteredEntries.length) return;
+      try {
+        const drvRep = await loadDriverReportsModule();
+        const pagesHtml = `
+          ${buildPaStandalonePrintStyle()}
+          ${filteredEntries.map(e => `<section class="pa-print-sheet">${buildMasterPaSheetHtml(e.summary)}</section>`).join('')}
+        `;
+        drvRep.openDomPrintPreview({
+          title: `Performance Appraisal Batch ${currentYear} (${filteredEntries.length} Karyawan)`,
+          pagesHtml,
+          mixed: true
+        });
+      } catch (err) {
+        showInlineBanner(host, `Gagal membuka cetak PDF PA: ${formatAppError(err)}`, 'error');
+      }
+    });
+  } else {
+    host.querySelector('#paRosterTbody')?.addEventListener('click', ev => {
+      const tr = ev.target.closest('.pa-roster-row');
+      if (!tr) return;
       const nik = tr.getAttribute('data-pa-nik') || '';
       if (!nik || nik === host.dataset.paSelectedNik) return;
       host.dataset.paSelectedNik = nik;
@@ -882,63 +983,15 @@ export async function renderStaffPerformanceAppraisalView(host, ctx) {
       const detailPane = host.querySelector('#paDetailPane');
       if (matched && detailPane) {
         detailPane.innerHTML = renderPaDetailPaneHtml(matched);
-        bindPaDetailEvents(host, ctx, detailPane, matched, () => renderStaffPerformanceAppraisalView(host, ctx));
+        bindPaDetailEvents(host, ctx, detailPane, matched, evaluatorMappings, () => renderStaffPerformanceAppraisalView(host, ctx));
       }
     });
-  });
 
-  // Batch recalculate Aspect 6 Discipline across filtered employees
-  host.querySelector('#paRecalcDisciplineBtn')?.addEventListener('click', async () => {
-    if (!filteredEntries.length) return;
-    const btn = host.querySelector('#paRecalcDisciplineBtn');
-    if (btn) btn.disabled = true;
-    try {
-      let updatedCount = 0;
-      for (const entry of filteredEntries) {
-        const att = entry.oneYearAtt;
-        const monthsWithData = Array.isArray(att?.months_covered) && att.months_covered.length ? att.months_covered.length : 12;
-        const autoA6 = calculateDisciplineScore(att, { monthsWithData, warnings: entry.summary.warnings });
-        const nextStatus = entry.hasSaved ? entry.summary.status : 'draft';
-        const nextSummary = buildPaRecordSummary(
-          {
-            ...entry.summary,
-            aspect_6: autoA6,
-            attendance_1yr: {
-              terlambat: att.terlambat,
-              mangkir: att.mangkir,
-              sdr: att.sdr,
-              p_gaji: att.p_gaji,
-              p_cuti: att.p_cuti,
-              pulang_awal: att.pulang_awal,
-              cuti: att.cuti
-            },
-            status: nextStatus
-          },
-          entry.employee,
-          att
-        );
-        await savePerformanceAppraisal(ctx, nextSummary);
-        updatedCount++;
+    if (activeEntry) {
+      const detailPane = host.querySelector('#paDetailPane');
+      if (detailPane) {
+        bindPaDetailEvents(host, ctx, detailPane, activeEntry, evaluatorMappings, () => renderStaffPerformanceAppraisalView(host, ctx));
       }
-      await renderStaffPerformanceAppraisalView(host, ctx);
-      showInlineBanner(host, `Nilai Disiplin (Aspek 6) dan rekap absensi 1 tahun diperbarui untuk ${updatedCount} karyawan.`, 'ok');
-    } catch (err) {
-      showInlineBanner(host, `Gagal menghitung ulang disiplin: ${formatAppError(err)}`, 'error');
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  });
-
-  // Batch Excel Export
-  host.querySelector('#paExportBatchBtn')?.addEventListener('click', async () => {
-    const recordsToExport = filteredEntries.map(e => e.summary);
-    await exportPaRecordsToMasterXlsx(host, ctx, recordsToExport);
-  });
-
-  if (activeEntry) {
-    const detailPane = host.querySelector('#paDetailPane');
-    if (detailPane) {
-      bindPaDetailEvents(host, ctx, detailPane, activeEntry, () => renderStaffPerformanceAppraisalView(host, ctx));
     }
   }
 }
@@ -947,8 +1000,6 @@ function renderPaDetailPaneHtml(entry) {
   const s = entry.summary;
   const att = s.attendance_1yr || {};
   const warn = s.warnings || {};
-  const monthsCovered = Array.isArray(entry.oneYearAtt?.months_covered) ? entry.oneYearAtt.months_covered : [];
-  const monthNames = monthsCovered.map(m => PA_MONTH_NAMES_DISPLAY[m - 1]).filter(Boolean);
 
   return `
     <div class="card ops-card">
@@ -956,7 +1007,7 @@ function renderPaDetailPaneHtml(entry) {
         <div>
           <h3>${esc(s.employee_name)} · ${getPaStatusBadgeHtml(entry.displayStatus)}</h3>
           <p class="ops-sub">
-            NIK: <strong>${esc(s.employee_no || '-')}</strong> · Dept: <strong>${esc(s.department || '-')}</strong> · Sumber absen 1 thn: ${monthNames.length ? esc(monthNames.join(', ')) : 'Belum ada bulan tercakup'} (Auto Aspek 6: <strong>${s.auto_aspect_6}</strong>/20)
+            NIK: <strong>${esc(s.employee_no || '-')}</strong> · Dept: <strong>${esc(s.department || '-')}</strong>
           </p>
         </div>
         <div class="ops-actions">
@@ -966,7 +1017,7 @@ function renderPaDetailPaneHtml(entry) {
       </div>
 
       <form id="paHrEditForm" class="pa-hr-edit-form">
-        <div class="pa-hr-section-title">1. Skor Aspek Penilaian (User A1–A5 & HR Disiplin A6)</div>
+        <div class="pa-hr-section-title">1. Skor Aspek Penilaian (A1–A5 &amp; Disiplin A6)</div>
         <div class="pa-hr-scores-grid">
           ${PA_ASPECTS.map(spec => {
             const val = s[spec.key];
@@ -982,7 +1033,7 @@ function renderPaDetailPaneHtml(entry) {
           }).join('')}
         </div>
 
-        <div class="pa-hr-section-title">2. Absensi 1 Tahun, Jenis Teguran/SP, Penilai & Finalisasi</div>
+        <div class="pa-hr-section-title">2. Absensi 1 Tahun, Teguran/SP, Penilai &amp; Total Nilai</div>
         <div class="pa-hr-meta-grid">
           ${PA_ABSENCE_FIELDS.map(f => `
             <label class="ops-field">
@@ -998,15 +1049,15 @@ function renderPaDetailPaneHtml(entry) {
           `).join('')}
           <label class="ops-field">
             <span>Penilai I (Atasan Langsung)</span>
-            <input type="text" class="input" name="penilai_1" value="${esc(s.penilai_1 || '')}" placeholder="Nama Penilai I">
+            <input type="text" class="input" name="penilai_1" value="${esc(s.penilai_1 || '')}" placeholder="">
           </label>
           <label class="ops-field">
             <span>Penilai II (1 Tingkat Diatas)</span>
-            <input type="text" class="input" name="penilai_2" value="${esc(s.penilai_2 || '')}" placeholder="Nama Penilai II">
+            <input type="text" class="input" name="penilai_2" value="${esc(s.penilai_2 || '')}" placeholder="">
           </label>
           <label class="ops-field">
             <span>Mengetahui HRD</span>
-            <input type="text" class="input" name="hrd_reviewer" value="${esc(s.hrd_reviewer || '')}" placeholder="Nama HRD">
+            <input type="text" class="input" name="hrd_reviewer" value="${esc(s.hrd_reviewer || PA_DEFAULT_HRD_REVIEWER)}" placeholder="${esc(PA_DEFAULT_HRD_REVIEWER)}">
           </label>
           <label class="ops-field">
             <span>Tahun Penilaian Lalu</span>
@@ -1038,17 +1089,6 @@ function renderPaDetailPaneHtml(entry) {
           </label>
         </div>
 
-        <div class="pa-hr-notes-row">
-          <label class="ops-field">
-            <span>Catatan Pimpinan (/PA)</span>
-            <textarea class="input" name="evaluator_notes" rows="2">${esc(s.evaluator_notes || '')}</textarea>
-          </label>
-          <label class="ops-field">
-            <span>Catatan Evaluasi HRD / GA</span>
-            <textarea class="input" name="hr_notes" rows="2">${esc(s.hr_notes || '')}</textarea>
-          </label>
-        </div>
-
         <div class="pa-hr-save-bar">
           <button type="submit" class="btn btn-primary">Simpan &amp; Terapkan ke Master Form</button>
         </div>
@@ -1058,7 +1098,7 @@ function renderPaDetailPaneHtml(entry) {
     <div class="card ops-card">
       <div class="ops-head" style="margin-bottom:8px;">
         <div>
-          <h3>Preview Master Form PA (Sheet: Baru — Legal Landscape)</h3>
+          <h3>Preview Master Form PA</h3>
         </div>
       </div>
       <div class="pa-master-wrap" id="paMasterPreviewHost">
@@ -1068,7 +1108,7 @@ function renderPaDetailPaneHtml(entry) {
   `;
 }
 
-function collectPaDraftFromDetailPane(detailPane, baseEntry) {
+function collectPaDraftFromDetailPane(detailPane, baseEntry, evaluatorMappings = null) {
   const form = detailPane.querySelector('#paHrEditForm');
   const next = {
     ...baseEntry.summary,
@@ -1089,21 +1129,19 @@ function collectPaDraftFromDetailPane(detailPane, baseEntry) {
     next.warnings[k] = Math.max(0, Math.round(Number(inp.value || 0)));
   });
 
-  next.penilai_1 = form.querySelector('[name="penilai_1"]')?.value.trim() || '';
-  next.penilai_2 = form.querySelector('[name="penilai_2"]')?.value.trim() || '';
-  next.hrd_reviewer = form.querySelector('[name="hrd_reviewer"]')?.value.trim() || '';
+  next.penilai_1 = toProperCaseName(form.querySelector('[name="penilai_1"]')?.value || '');
+  next.penilai_2 = toProperCaseName(form.querySelector('[name="penilai_2"]')?.value || '');
+  next.hrd_reviewer = toProperCaseName(form.querySelector('[name="hrd_reviewer"]')?.value || '') || PA_DEFAULT_HRD_REVIEWER;
   next.prev_year_label = form.querySelector('[name="prev_year_label"]')?.value.trim() || '';
   next.prev_year_score = form.querySelector('[name="prev_year_score"]')?.value.trim() || '';
   next.prev_year_step = form.querySelector('[name="prev_year_step"]')?.value.trim() || '';
   next.step_plus = form.querySelector('[name="step_plus"]')?.value.trim() || '';
   next.status = form.querySelector('[name="status"]')?.value || 'draft';
-  next.evaluator_notes = form.querySelector('[name="evaluator_notes"]')?.value.trim() || '';
-  next.hr_notes = form.querySelector('[name="hr_notes"]')?.value.trim() || '';
 
-  return buildPaRecordSummary(next, baseEntry.employee, baseEntry.oneYearAtt);
+  return buildPaRecordSummary(next, baseEntry.employee, baseEntry.oneYearAtt, evaluatorMappings);
 }
 
-function bindPaDetailEvents(host, ctx, detailPane, entry, onSaved) {
+function bindPaDetailEvents(host, ctx, detailPane, entry, evaluatorMappings, onSaved) {
   const form = detailPane.querySelector('#paHrEditForm');
   const previewHost = detailPane.querySelector('#paMasterPreviewHost');
   const totalInp = form?.querySelector('[name="total_score"]');
@@ -1127,7 +1165,7 @@ function bindPaDetailEvents(host, ctx, detailPane, entry, onSaved) {
         : 12;
       a6Inp.value = String(calculateDisciplineScore(att, { monthsWithData, warnings }));
     }
-    const updated = collectPaDraftFromDetailPane(detailPane, entry);
+    const updated = collectPaDraftFromDetailPane(detailPane, entry, evaluatorMappings);
     if (totalInp) totalInp.value = updated.total_score !== null && updated.total_score !== undefined ? String(updated.total_score) : '';
     if (stepInp && !manualStepTouched && updated.total_score !== null) {
       const suggested = suggestPaStepFromScore(updated.total_score);
@@ -1142,7 +1180,14 @@ function bindPaDetailEvents(host, ctx, detailPane, entry, onSaved) {
     refreshLivePreview(false);
   });
 
-  form?.querySelectorAll('input:not([name="step_plus"]):not([name="total_score"]), select, textarea').forEach(el => {
+  form?.querySelectorAll('[name="penilai_1"], [name="penilai_2"], [name="hrd_reviewer"]').forEach(inp => {
+    inp.addEventListener('blur', () => {
+      inp.value = toProperCaseName(inp.value);
+      refreshLivePreview(false);
+    });
+  });
+
+  form?.querySelectorAll('input:not([name="step_plus"]):not([name="total_score"]), select').forEach(el => {
     el.addEventListener('input', () => {
       const isAttOrWarn = el.hasAttribute('data-pa-att') || el.hasAttribute('data-pa-warn');
       refreshLivePreview(isAttOrWarn);
@@ -1159,7 +1204,7 @@ function bindPaDetailEvents(host, ctx, detailPane, entry, onSaved) {
 
   form?.addEventListener('submit', async e => {
     e.preventDefault();
-    const payload = collectPaDraftFromDetailPane(detailPane, entry);
+    const payload = collectPaDraftFromDetailPane(detailPane, entry, evaluatorMappings);
     const submitBtn = form.querySelector('button[type="submit"]');
     if (submitBtn) submitBtn.disabled = true;
     try {
@@ -1174,12 +1219,12 @@ function bindPaDetailEvents(host, ctx, detailPane, entry, onSaved) {
   });
 
   detailPane.querySelector('#paDownloadSingleXlsxBtn')?.addEventListener('click', async () => {
-    const current = collectPaDraftFromDetailPane(detailPane, entry);
-    await exportPaRecordsToMasterXlsx(host, ctx, [current]);
+    const current = collectPaDraftFromDetailPane(detailPane, entry, evaluatorMappings);
+    await exportPaRecordsToMasterXlsx(host, [current]);
   });
 
   detailPane.querySelector('#paPrintLegalBtn')?.addEventListener('click', async () => {
-    const current = collectPaDraftFromDetailPane(detailPane, entry);
+    const current = collectPaDraftFromDetailPane(detailPane, entry, evaluatorMappings);
     try {
       const drvRep = await loadDriverReportsModule();
       const pagesHtml = `
