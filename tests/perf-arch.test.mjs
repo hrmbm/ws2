@@ -1336,6 +1336,30 @@ test('Phase 36: Period Des 2026 (6 Des-5 Jan), flexible 4-tier Ekstra Meal, Lewa
   assert.ok(commonJsSrc.includes('enhanceDmyDateInputs'));
 });
 
+test('Phase 37: SQL v32 4-tier Ekstra Meal + [LEWAT_HARI] overnight alignment, get_pa_workspace_bundle_rpc & v32 frontend short-circuit', async () => {
+  const sqlV32 = readText('database/migrations/20261228_hrga_v32_ekstra_4tier_lewat_hari_pa_fast.sql');
+  assert.ok(!/ALTER\s+TABLE\s+/i.test(sqlV32) && !/CREATE\s+TABLE\s+/i.test(sqlV32), 'v32 must NOT alter or create tables');
+  assert.ok(sqlV32.includes('CREATE OR REPLACE FUNCTION public.get_staff_attendance_computed_rpc'));
+  assert.ok(sqlV32.includes('CREATE OR REPLACE FUNCTION public.get_staff_meal_report_rpc'));
+  assert.ok(sqlV32.includes('CREATE OR REPLACE FUNCTION public.get_pa_workspace_bundle_rpc'));
+  assert.ok(sqlV32.includes('ekstraMealWeekdayStartTime') && sqlV32.includes('ekstraMealSaturdayStartTime'));
+  assert.ok(sqlV32.includes('ekstraMealThird2hAmount') && sqlV32.includes('v_is_legacy_3tier'));
+  assert.ok(sqlV32.includes('LEWAT_HARI') && sqlV32.includes('eff_out_sec') && sqlV32.includes('eff_meal_out_sec'));
+  assert.ok(sqlV32.includes("'isLewatHari'") && sqlV32.includes("'version', 'v32'"));
+  assert.ok(sqlV32.includes('public.can_access_pa_record('), 'get_pa_workspace_bundle_rpc must enforce can_access_pa_record scope');
+  assert.ok(sqlV32.includes('GRANT EXECUTE ON FUNCTION public.get_pa_workspace_bundle_rpc(integer) TO authenticated'));
+  const v32AdminChecks = (sqlV32.match(/SELECT public\.is_portal_admin\(\) INTO v_allowed;/g) || []).length;
+  assert.equal(v32AdminChecks, 3, 'All 3 v32 SECURITY DEFINER RPCs must verify public.is_portal_admin()');
+
+  const opsCoreSrc = readText('assets/js/views/ops-core.js');
+  assert.ok(opsCoreSrc.includes("rpcRes.data.version === 'v32'") && opsCoreSrc.includes("rpcRes.data.version !== 'v32'"));
+  assert.ok(opsCoreSrc.includes('get_pa_workspace_bundle_rpc'));
+
+  const cssSrc = readText('assets/css/workspace.css');
+  assert.ok(cssSrc.includes('.pa-roster-table tbody tr.pa-roster-row') && cssSrc.includes('content-visibility: auto'));
+  assert.ok(cssSrc.includes('.pa-master-wrap') && cssSrc.includes('contain: layout style'));
+});
+
 
 
 

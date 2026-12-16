@@ -366,17 +366,51 @@ export function calculateDisciplineScore(att1Yr = {}, { monthsWithData = 12, war
   return Math.max(1, Math.min(20, Math.round(score)));
 }
 
-export function aggregateOneYearAttendanceForEmployee({
-  employee = {},
-  year = 2026,
-  monthlyRecaps = [],
-  decemberSummaryRow = null,
-  rawEvents = [],
-  staffReviews = [],
-  calendarDays = [],
-  conditionalHolidays = [],
-  opsSettings = null
-} = {}) {
+export function indexMonthlyRecapsByNik(monthlyRecaps = [], year = 2026) {
+  const numYear = Number(year) || 2026;
+  const byNik = new Map();
+  const byName = new Map();
+  for (const row of (Array.isArray(monthlyRecaps) ? monthlyRecaps : [])) {
+    if (!row || Number(row.year) !== numYear) continue;
+    const rowNik = compactNik(row.norm_nik || row.employee_no || '');
+    if (rowNik) {
+      let arr = byNik.get(rowNik);
+      if (!arr) {
+        arr = [];
+        byNik.set(rowNik, arr);
+      }
+      arr.push(row);
+    } else {
+      const rowName = normKey(row.employee_name || '');
+      if (rowName) {
+        let arr = byName.get(rowName);
+        if (!arr) {
+          arr = [];
+          byName.set(rowName, arr);
+        }
+        arr.push(row);
+      }
+    }
+  }
+  return { year: numYear, byNik, byName };
+}
+
+export function aggregateOneYearAttendanceForEmployee(arg1 = {}, arg2 = null) {
+  const opts = (arg2 && typeof arg2 === 'object')
+    ? { ...arg2, employee: arg1 }
+    : (arg1 && typeof arg1 === 'object' ? arg1 : {});
+  const {
+    employee = {},
+    year = 2026,
+    monthlyRecaps = [],
+    recapsIndex = null,
+    decemberSummaryRow = null,
+    rawEvents = [],
+    staffReviews = [],
+    calendarDays = [],
+    conditionalHolidays = [],
+    opsSettings = null
+  } = opts;
   const nik = compactNik(employee?.employee_no || '');
   const nameKey = normKey(employee?.full_name || employee?.employee_name || '');
   const numYear = Number(year) || 2026;
@@ -395,15 +429,26 @@ export function aggregateOneYearAttendanceForEmployee({
   };
 
   const monthMap = new Map();
-  for (const row of (Array.isArray(monthlyRecaps) ? monthlyRecaps : [])) {
-    if (Number(row?.year) !== numYear) continue;
-    const rowNik = compactNik(row?.norm_nik || row?.employee_no || '');
-    const rowName = normKey(row?.employee_name || '');
-    const match = (nik && rowNik && rowNik === nik) || (!rowNik && nameKey && rowName === nameKey);
-    if (!match) continue;
-    const m = Number(row.month || 0);
-    if (m >= 1 && m <= 11) {
-      monthMap.set(m, row);
+  if (recapsIndex && Number(recapsIndex.year) === numYear && recapsIndex.byNik instanceof Map) {
+    const matchedRows = (nik ? recapsIndex.byNik.get(nik) : null)
+      || (nameKey && recapsIndex.byName instanceof Map ? recapsIndex.byName.get(nameKey) : null)
+      || [];
+    for (let i = 0; i < matchedRows.length; i++) {
+      const row = matchedRows[i];
+      const m = Number(row.month || 0);
+      if (m >= 1 && m <= 11) monthMap.set(m, row);
+    }
+  } else {
+    for (const row of (Array.isArray(monthlyRecaps) ? monthlyRecaps : [])) {
+      if (Number(row?.year) !== numYear) continue;
+      const rowNik = compactNik(row?.norm_nik || row?.employee_no || '');
+      const rowName = normKey(row?.employee_name || '');
+      const match = (nik && rowNik && rowNik === nik) || (!rowNik && nameKey && rowName === nameKey);
+      if (!match) continue;
+      const m = Number(row.month || 0);
+      if (m >= 1 && m <= 11) {
+        monthMap.set(m, row);
+      }
     }
   }
 

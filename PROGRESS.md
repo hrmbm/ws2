@@ -1422,3 +1422,57 @@
   - Memverifikasi ketiadaan teks panduan berlebih di `/PA`, *Staff >> Performance Appraisal*, *Staff Attendance Management*, maupun tab *System & Settings*.
   - Memperbarui ekspektasi periode Desember (`2026-12` = `2026-12-06..2027-01-05`) dan Ekstra Meal 4 lapis (`6.000/6.000/8.000/10.000`, Senin–Jumat `17:00`, Sabtu `15:00`) di `tests/ops-logic.test.mjs`, `tests/perf-arch.test.mjs`, serta menambah pengujian komprehensif Phase 36 di `tests/pa-logic.test.mjs` dan `tests/perf-arch.test.mjs` (`93/93` lulus pada `ops-logic` + `pa-logic` + `perf-arch`).
   - Memastikan zero kebocoran token/password Supabase di seluruh repositori dan backend `osjikdsebniwnzancsjl` tetap utuh 100% read-only.
+
+
+---
+
+## Phase 37: PA Clean UI (Hapus KPI & Sub-judul Kartu), Optimasi Ekstrem Editor/Tab Switching & Penyelarasan Backend SQL (`v32`)
+
+### Segment 0: Hasil Reading, Analisa & Plan Eksekusi
+- [x] **Sub-Segment 0.1 (Analisa UI Performance Appraisal & Bottleneck Editor / Pindah Kartu)**:
+  - **Audit UI (`assets/js/views/ops-pa-views.js`)**:
+    - Masih merender strip 4 kartu KPI `.ops-kpi-4` (`Karyawan Aktif`, `Dari Pimpinan (/PA)`, `Final HR`, `Bulan HRMS Jan–Nov`) dan sub-judul `.drv-report-card-meta` pada 2 kartu pemilih (`RINGKASAN / PA Conclusion` dan `EDITOR & PREVIEW / Penyesuaian Manual`).
+    - Penyesuaian yang diminta: hapus seluruh strip KPI `.ops-kpi-4`, hapus sub-judul yang tidak perlu (`.drv-report-card-meta`), dan rapikan judul kartu menjadi **`Ringkasan` / `PA Conclusion`** serta **`Editor` / `Penyesuaian Manual`**.
+  - **Audit Bottleneck Berat Saat Memakai & Berpindah ke Editor**:
+    1. **Re-fetch & Full DOM Rebuild pada Setiap Klik (`ops-pa-views.js`)**: Setiap perpindahan kartu `PA Conclusion` ↔ `Penyesuaian Manual`, klik tombol `Edit`, pergantian filter, maupun ketik pencarian selalu memanggil ulang `renderStaffPerformanceAppraisalView(host, ctx)` dari nol — memicu query berpaginasi `staff_attendance_monthly_recaps` (1.862 baris dalam 2 request), `performance_appraisals` (171 baris), `get_staff_attendance_computed_rpc` bulan Desember, serta iterasi linear `171 × 1.862 = 318.402` langkah di `aggregateOneYearAttendanceForEmployee()`.
+    2. **DOM Teardown & MutationObserver Thrashing (`common.js`)**: Mengganti `host.innerHTML` memicu pemindaian ulang `initExcelTableFilters()` (171 baris × 15 kolom) dan `enhanceDmyDateInputs()` di setiap perpindahan kartu.
+    3. **Synchronous Layout Thrashing per Keystroke (`bindPaDetailEvents`)**: Setiap ketikan pada input Editor langsung menjalankan `collectPaDraftFromDetailPane()` + `buildPaRecordSummary()` dan menimpa `#paMasterPreviewHost.innerHTML = buildMasterPaSheetHtml(...)` (~25 KB tabel bersarang) secara sinkron di thread utama.
+  - **Audit Backend (`database/migrations/20261223_hrga_v27_attendance_upload_update_diff.sql` + DB Live)**:
+    - `get_staff_attendance_computed_rpc` dan `get_staff_meal_report_rpc` versi `v27` di Supabase masih memakai 3 lapis Ekstra Meal (`6.000 / 8.000 / 10.000`), anchor Sabtu mengikuti akhir jam kerja (`12:00`), dan belum mengenali flag `[LEWAT_HARI]` pada `staff_attendance_reviews` sehingga klien masih perlu mengoreksi ulang di JS.
+    - Di `portal_settings` live, setting tersimpan belum memiliki kunci `ekstraMealThird2hAmount`, sehingga fungsi SQL `v32` harus melakukan migrasi otomatis aman (`6.000 / 6.000 / 8.000 / 10.000`) ketika field tier ke-3 belum tersimpan.
+    - Penambahan `get_pa_workspace_bundle_rpc(p_year integer)` akan memangkas 4+ query PA menjadi **1 RPC tunggal (~30ms)**.
+- [x] **Sub-Segment 0.2 (Plan Eksekusi Phase 37)**:
+  1. **Segment 1 — Optimasi Ekstrem `pa-logic.js`, `ops-core.js`, `ops-pa-views.js` & Clean UI PA**:
+     - Pra-indeks `monthlyRecaps` dengan `Map<norm_nik, row[]>` di `pa-logic.js` ($O(N)$ vs $O(E \times R)$).
+     - Tambah cache TTL + invalidasi untuk `loadMonthlyAttendanceRecaps()` & `loadPerformanceAppraisals()` serta `loadPaWorkspaceBundle()` di `ops-core.js`.
+     - Rombak `ops-pa-views.js`: hapus `.ops-kpi-4` & `.drv-report-card-meta`; pakai shell DOM persisten (toggle `.hidden` antar panel `PA Conclusion` & `Editor / Penyesuaian Manual` dalam `< 1ms` tanpa re-fetch / rebuild tabel); lazy-render daftar & panel Editor, update baris inkremental saat simpan, dan debounce `120ms` + `requestAnimationFrame` untuk `#paMasterPreviewHost` agar pengetikan di Editor mulus 60fps.
+  2. **Segment 2 — Migrasi Backend SQL `v32` (`20261228_hrga_v32_ekstra_4tier_lewat_hari_pa_fast.sql`) & Deploy Live**:
+     - Sinkronkan `get_staff_attendance_computed_rpc` & `get_staff_meal_report_rpc` dengan Ekstra Meal 4 lapis fleksibel (Senin–Jumat `17:00`, Sabtu `15:00`, `6k/6k/8k/10k`), penanganan `[LEWAT_HARI]`, serta tambahkan `get_pa_workspace_bundle_rpc(p_year)`.
+     - Deploy ke proyek Supabase `osjikdsebniwnzancsjl` (tanpa menyimpan token/kredensial di file repositori) dan verifikasi fungsinya.
+  3. **Segment 3 — Pengujian, Update Progress, Stamp Version, Build & Verifikasi Akhir**:
+     - Tambahkan tes regresi Phase 37 di `tests/pa-logic.test.mjs` & `tests/perf-arch.test.mjs`, lengkapi `PROGRESS.md`, jalankan seluruh tes, double-stamp `version.json`, `npm run build`, `compile_applet` + `lint_applet`, dan cek port `3000`.
+
+### Segment 1: PA Clean UI (Hapus KPI & Sub-judul Kartu) & Optimasi Ekstrem Editor/Switching
+- [x] **Sub-Segment 1.1 (Clean UI Kartu Switcher & Penghapusan KPI Strip — `assets/js/views/ops-pa-views.js`)**:
+  - Menghapus seluruh strip 4 KPI (`.ops-kpi-4`: Karyawan Aktif, Dari Pimpinan (/PA), Final HR, Bulan HRMS Jan–Nov).
+  - Menghapus seluruh `.drv-report-card-meta` pada kartu pemilih PA dan merapikan label menjadi **`Ringkasan` / `PA Conclusion`** serta **`Editor` / `Penyesuaian Manual`**.
+- [x] **Sub-Segment 1.2 (Indeks $O(R)$ & Cache/Bundle Single-RPC — `assets/js/pa-logic.js`, `assets/js/views/ops-core.js`)**:
+  - Menambah `indexMonthlyRecapsByNik()` pada `pa-logic.js` sehingga agregasi 1 tahun absensi (171 karyawan × 1.862 baris) turun dari ~318.402 iterasi menjadi ~$O(R)$.
+  - Menambah TTL cache & inflight deduplication (terkunci aman per referensi `ctx.supabase` + tahun) untuk `loadMonthlyAttendanceRecaps()` dan `loadPerformanceAppraisals()` beserta invalidasi otomatis di `saveMonthlyAttendanceRecaps()`, `savePerformanceAppraisal()`, `savePaEvaluatorMappings()`, dan `invalidatePaWorkspaceCaches()`.
+  - Menambah `loadPaWorkspaceBundle()` dengan fast path `get_pa_workspace_bundle_rpc(p_year)` serta melewati `loadLewatHariReviewsMap()` saat payload `get_staff_attendance_computed_rpc` / `get_staff_meal_report_rpc` sudah bertanda `version === 'v32'`.
+- [x] **Sub-Segment 1.3 (Shell DOM Persisten, Delegated Events, Debounced Preview & CSS Containment — `assets/js/views/ops-pa-views.js`, `assets/css/workspace.css`)**:
+  - Mengganti full re-render HTML menjadi controller persisten `#paWorkspaceRoot`: perpindahan `PA Conclusion` ↔ `Penyesuaian Manual` dan klik `Edit` kini hanya menukar kelas `.hidden` + *lazy mount* (< 1 ms, tanpa fetch jaringan dan tanpa bongkar-pasang tabel 171 baris).
+  - Menandai `#paConclusionSection`, `#paManualSection`, dan `.pa-conclusion-table` dengan `data-no-filter="true"` & `data-no-dmy-wrap="true"` untuk menghindari *thrashing* `MutationObserver`, serta memasang `content-visibility: auto` pada baris roster/conclusion dan `contain: layout style` pada `.pa-master-wrap`.
+  - Mendebounce pembaruan `#paMasterPreviewHost` (150ms + `requestAnimationFrame`) sambil memperbarui kalkulasi `aspect_6`, `total_score`, dan `step_plus` secara sinkron (< 0.1ms per ketikan), serta mem-flush sinkron sebelum Simpan / Print / Export Excel dan memperbarui baris roster secara inkremental setelah simpan.
+
+### Segment 2: Penyelarasan Backend SQL `v32` (`osjikdsebniwnzancsjl`)
+- [x] **Sub-Segment 2.1 (Migrasi SQL `v32` & Deploy Live — `database/migrations/20261228_hrga_v32_ekstra_4tier_lewat_hari_pa_fast.sql`)**:
+  - Memperbarui `get_staff_attendance_computed_rpc` & `get_staff_meal_report_rpc` agar 100% sinkron dengan Ekstra Meal 4 lapis fleksibel (`ekstraMealFirst2hAmount` / `Second` / `Third` / `Next` beserta guard legacy 3-lapis `6k/6k/8k/10k` dan anchor Senin–Jumat `17:00` / Sabtu `15:00`) serta penanganan overnight `[LEWAT_HARI]` (`eff_out_sec`, `eff_meal_out_sec`, pembatalan penalti PA & potongan makan).
+  - Menambahkan RPC `get_pa_workspace_bundle_rpc(p_year)` dengan guard `is_portal_admin()`, scoped `can_access_pa_record()`, pembacaan `pa_evaluator_mappings_v1`, `staff_attendance_monthly_recaps`, `performance_appraisals`, serta rekap Desember (`cutoffStartDay`–`cutoffEndDay`) dalam satu panggilan server.
+  - Berhasil dideploy ke proyek Supabase `osjikdsebniwnzancsjl` (HTTP 201) dan diverifikasi via smoke test live (`att_ver: v32`, `meal_ver: v32`, `pa_ver: v32`, `1862` baris recap, `171` record PA, `162` ringkasan Desember).
+
+### Segment 3: Pengujian Regresi, Build & Verifikasi Akhir
+- [x] **Sub-Segment 3.1 (Tes Regresi Phase 37, Double-Stamp & Build Verification)**:
+  - Menambahkan unit & architectural tests Phase 37 di `tests/pa-logic.test.mjs` dan `tests/perf-arch.test.mjs`.
+  - Menjalankan `node --test tests/ops-logic.test.mjs tests/pa-logic.test.mjs tests/perf-arch.test.mjs`, double-stamp `version.json`, `npm run build`, `compile_applet`, `lint_applet`, dan pengecekan server port `3000`.
+

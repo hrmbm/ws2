@@ -413,5 +413,96 @@ test('Phase 36: PA client-side XLSX export, Diana Anita Sari default HRD, Proper
   assert.ok(Array.isArray(parsedOut) && parsedOut.some(e => e.name === 'xl/worksheets/sheet1.xml'));
 });
 
+test('Phase 37: Indexed O(R) PA recap aggregation, loadPaWorkspaceBundle single-RPC + fallback, and clean UI / extreme Editor optimization', async () => {
+  const root = process.cwd();
+  const paLogic = await import('../assets/js/pa-logic.js');
+  const opsCore = await import('../assets/js/views/ops-core.js');
+
+  // 1. O(R) indexMonthlyRecapsByNik produces identical results to linear scan across 171 employees x 1,862 rows
+  const employees = Array.from({ length: 171 }, (_, i) => ({
+    id: `emp-${i}`,
+    employee_no: `ST ${10000 + i}`,
+    full_name: `Karyawan Uji ${i}`,
+    department: i % 2 === 0 ? 'PRODUKSI' : 'FINISHING'
+  }));
+  const monthlyRecaps = [];
+  for (let i = 0; i < employees.length; i++) {
+    for (let m = 1; m <= 11; m++) {
+      if (i === 170 && m > 2) continue; // 170 * 11 + 2 = 1872 -> adjust to ~1862
+      monthlyRecaps.push({
+        year: 2026,
+        month: m,
+        employee_no: employees[i].employee_no,
+        norm_nik: `ST${10000 + i}`,
+        employee_name: employees[i].full_name,
+        h_days: 20,
+        t_days: m % 3 === 0 ? 1 : 0,
+        pa_days: m === 5 ? 1 : 0,
+        s_days: m === 2 ? 1 : 0
+      });
+    }
+  }
+  const idx = paLogic.indexMonthlyRecapsByNik(monthlyRecaps, 2026);
+  const sampleLinear = paLogic.aggregateOneYearAttendanceForEmployee({
+    employee: employees[7],
+    year: 2026,
+    monthlyRecaps
+  });
+  const sampleIndexed = paLogic.aggregateOneYearAttendanceForEmployee({
+    employee: employees[7],
+    year: 2026,
+    recapsIndex: idx
+  });
+  assert.deepEqual(sampleIndexed, sampleLinear);
+  assert.equal(sampleIndexed.months_covered.length, 11);
+
+  // 2. loadPaWorkspaceBundle fast RPC path & fallback path
+  opsCore.invalidatePaWorkspaceCaches();
+  let rpcCount = 0;
+  const mockRpcClient = {
+    async rpc(fn, params) {
+      rpcCount += 1;
+      assert.equal(fn, 'get_pa_workspace_bundle_rpc');
+      assert.equal(params.p_year, 2026);
+      return {
+        data: {
+          version: 'v32',
+          evaluatorMappings: { byDepartment: { PRODUKSI: { penilai_1: 'BUDI', penilai_2: 'SARI' } } },
+          monthlyRecaps: monthlyRecaps.slice(0, 11),
+          paRecords: [{ appraisal_year: 2026, norm_nik: 'ST10000', employee_no: 'ST 10000', aspect_1: 20, status: 'draft' }],
+          decemberRows: [{ employee_no: 'ST 10000', counts: { H: 18, T: 1 } }]
+        },
+        error: null
+      };
+    }
+  };
+  const bundle1 = await opsCore.loadPaWorkspaceBundle({ isDemoMode: false, supabase: mockRpcClient }, { year: 2026 });
+  assert.equal(bundle1.source, 'rpc');
+  assert.equal(bundle1.monthlyRecaps.length, 11);
+  assert.equal(bundle1.paRecords.length, 1);
+  assert.equal(bundle1.decemberRows.length, 1);
+  assert.equal(bundle1.evaluatorMappings.byDepartment.PRODUKSI.penilai_1, 'Budi');
+  // Second call uses in-memory cache without additional RPC roundtrip
+  const bundle2 = await opsCore.loadPaWorkspaceBundle({ isDemoMode: false, supabase: mockRpcClient }, { year: 2026 });
+  assert.equal(bundle2.source, 'rpc');
+  assert.equal(rpcCount, 1);
+
+  // 3. Clean UI & extreme optimization contracts in ops-pa-views.js
+  const opsPaViews = fs.readFileSync(path.join(root, 'assets', 'js', 'views', 'ops-pa-views.js'), 'utf8');
+  assert.doesNotMatch(opsPaViews, /ops-kpi-4|drv-report-card-meta/);
+  assert.match(opsPaViews, />Ringkasan</);
+  assert.match(opsPaViews, />Editor</);
+  assert.match(opsPaViews, /PA Conclusion/);
+  assert.match(opsPaViews, /Penyesuaian Manual/);
+  assert.match(opsPaViews, /#paWorkspaceRoot|id="paWorkspaceRoot"/);
+  assert.match(opsPaViews, /id="paConclusionSection"/);
+  assert.match(opsPaViews, /id="paManualSection"/);
+  assert.match(opsPaViews, /data-no-filter="true"/);
+  assert.match(opsPaViews, /data-no-dmy-wrap="true"/);
+  assert.match(opsPaViews, /indexMonthlyRecapsByNik/);
+  assert.match(opsPaViews, /loadPaWorkspaceBundle/);
+  assert.match(opsPaViews, /schedulePreviewRender/);
+});
+
 
 

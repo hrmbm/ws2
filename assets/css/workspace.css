@@ -7437,6 +7437,8 @@ thead th.th-has-filter {
 .pa-roster-table tbody tr.pa-roster-row {
   cursor: pointer;
   transition: background-color 0.12s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: 46px;
 }
 
 .pa-roster-table tbody tr.pa-roster-row:hover {
@@ -7535,6 +7537,7 @@ thead th.th-has-filter {
   background: #f1f5f9;
   border-radius: 8px;
   border: 1px solid var(--line);
+  contain: layout style;
 }
 
 .pa-master-sheet {
@@ -7816,6 +7819,11 @@ thead th.th-has-filter {
 
 .stf-row-selected td {
   background: #e9f3f5;
+}
+
+.pa-conclusion-table tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: 42px;
 }
 
 .pa-conclusion-table th,
