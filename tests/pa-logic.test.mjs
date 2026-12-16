@@ -20,6 +20,10 @@ import {
   parseZipEntries,
   buildPaWorkbookBuffer
 } from '../scripts/pa-xlsx-exporter.mjs';
+import {
+  loadMonthlyAttendanceRecaps,
+  savePerformanceAppraisal
+} from '../assets/js/views/ops-core.js';
 
 test('parseIndonesianMonthIndex & normalizeMonthlyRecapList normalize and deduplicate HRMS recaps', () => {
   assert.equal(parseIndonesianMonthIndex('JANUARI'), 1);
@@ -268,4 +272,77 @@ test('Phase 34: Jan-Nov HRMS seed migration v30, pull button removal, and read-o
   assert.match(paPortalSrc, /Nilai Aspek 6 \(Read-Only\)/);
   assert.doesNotMatch(paPortalSrc, /data-score-input="aspect_6"|data-pick-aspect="aspect_6"|data-step-aspect="aspect_6"/);
 });
+
+test('Phase 35: loadMonthlyAttendanceRecaps paginates past 1000-row cap, savePerformanceAppraisal normalizes empty status, and v31 SQL integrity', async () => {
+  const allRows = Array.from({ length: 1862 }, (_, idx) => ({
+    year: 2026,
+    month: (idx % 11) + 1,
+    employee_no: `ST ${10000 + idx}`,
+    norm_nik: `ST${10000 + idx}`,
+    employee_name: `Karyawan ${idx}`,
+    department: 'FINISHING',
+    h_days: 20
+  }));
+
+  let rangeCalls = 0;
+  const mockSupabase = {
+    from(table) {
+      assert.equal(table, 'staff_attendance_monthly_recaps');
+      const state = { from: 0, to: 999 };
+      const chain = {
+        select() { return chain; },
+        eq() { return chain; },
+        order() { return chain; },
+        range(f, t) {
+          rangeCalls += 1;
+          state.from = f;
+          state.to = t;
+          return chain;
+        },
+        then(resolve, reject) {
+          return Promise.resolve({ data: allRows.slice(state.from, state.to + 1), error: null }).then(resolve, reject);
+        }
+      };
+      return chain;
+    }
+  };
+
+  const loaded = await loadMonthlyAttendanceRecaps({ isDemoMode: false, supabase: mockSupabase }, { year: 2026 });
+  assert.equal(rangeCalls, 2);
+  assert.equal(loaded.length, 1862);
+  assert.deepEqual([...new Set(loaded.map(r => r.month))].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+
+  let upsertedPayload = null;
+  const mockPaSupabase = {
+    from(table) {
+      assert.equal(table, 'performance_appraisals');
+      return {
+        upsert(payload) {
+          upsertedPayload = payload;
+          return {
+            select() {
+              return {
+                maybeSingle() {
+                  return Promise.resolve({ data: payload, error: null });
+                }
+              };
+            }
+          };
+        }
+      };
+    }
+  };
+  await savePerformanceAppraisal(
+    { isDemoMode: false, supabase: mockPaSupabase, profile: { employeeNik: 'ADMIN', displayName: 'Administrator' } },
+    { appraisal_year: 2026, employee_no: 'ST 10001', employee_name: 'Tes', status: 'empty', aspect_6: 18 }
+  );
+  assert.equal(upsertedPayload.status, 'draft');
+
+  const v31 = fs.readFileSync(path.join(process.cwd(), 'database', 'migrations', '20261227_hrga_v31_pa_table_repair_and_recap_rpc.sql'), 'utf8');
+  assert.match(v31, /CREATE TABLE IF NOT EXISTS public\.performance_appraisals/);
+  assert.match(v31, /can_access_pa_record\(department, COALESCE\(NULLIF\(norm_nik, ''\), employee_no\)\)/);
+  assert.match(v31, /CREATE OR REPLACE FUNCTION public\.upsert_staff_monthly_recaps/);
+  assert.match(v31, /REVOKE ALL ON TABLE public\.performance_appraisals FROM anon/);
+});
+
 

@@ -1703,13 +1703,26 @@ export async function loadMonthlyAttendanceRecaps(ctx, { year = 2026 } = {}) {
   }
   const merged = [];
   try {
-    const res = await ctx.supabase
-      .from('staff_attendance_monthly_recaps')
-      .select('*')
-      .eq('year', numYear)
-      .order('month', { ascending: true });
-    if (!res?.error && Array.isArray(res?.data) && res.data.length) {
+    const pageSize = 1000;
+    let offset = 0;
+    while (true) {
+      let query = ctx.supabase
+        .from('staff_attendance_monthly_recaps')
+        .select('*')
+        .eq('year', numYear)
+        .order('month', { ascending: true });
+      if (typeof query?.order === 'function') {
+        query = query.order('norm_nik', { ascending: true });
+      }
+      const canRange = typeof query?.range === 'function';
+      if (canRange) {
+        query = query.range(offset, offset + pageSize - 1);
+      }
+      const res = await query;
+      if (res?.error || !Array.isArray(res?.data) || !res.data.length) break;
       merged.push(...res.data);
+      if (!canRange || res.data.length < pageSize) break;
+      offset += pageSize;
     }
   } catch {}
   if (!merged.length) {
@@ -1793,14 +1806,25 @@ export async function loadPerformanceAppraisals(ctx, { year = 2026 } = {}) {
   let rows = [];
   let tableReadOk = false;
   try {
-    const res = await ctx.supabase
-      .from('performance_appraisals')
-      .select('*')
-      .eq('appraisal_year', numYear)
-      .order('employee_name', { ascending: true });
-    if (!res?.error && Array.isArray(res?.data)) {
-      rows = res.data;
+    const pageSize = 1000;
+    let offset = 0;
+    while (true) {
+      let query = ctx.supabase
+        .from('performance_appraisals')
+        .select('*')
+        .eq('appraisal_year', numYear)
+        .order('employee_name', { ascending: true });
+      const canRange = typeof query?.range === 'function';
+      if (canRange) {
+        query = query.range(offset, offset + pageSize - 1);
+      }
+      const res = await query;
+      if (res?.error || !Array.isArray(res?.data)) break;
       tableReadOk = true;
+      if (!res.data.length) break;
+      rows.push(...res.data);
+      if (!canRange || res.data.length < pageSize) break;
+      offset += pageSize;
     }
   } catch {}
   if (!tableReadOk || !rows.length) {
@@ -1860,7 +1884,7 @@ export async function savePerformanceAppraisal(ctx, rawRecord = {}) {
     hrd_reviewer: summary.hrd_reviewer,
     total_score: summary.total_score,
     step_plus: summary.step_plus,
-    status: summary.status,
+    status: ['draft', 'submitted', 'finalized'].includes(summary.status) ? summary.status : 'draft',
     evaluator_nik: String(rawRecord?.evaluator_nik || ctx?.profile?.employeeNik || ctx?.profile?.username || '').trim(),
     evaluator_name: String(rawRecord?.evaluator_name || ctx?.profile?.displayName || summary.penilai_1 || '').trim(),
     evaluator_notes: summary.evaluator_notes,

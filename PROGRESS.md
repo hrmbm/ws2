@@ -1317,3 +1317,37 @@
 ### Segment 4: Verifikasi Tes, Stamping, Compile & Lint
 - [x] **Sub-Segment 4.1 (`tests/pa-logic.test.mjs`, `tests/perf-arch.test.mjs`, `stamp-version.mjs`, Build & Server Check)**:
   - Menambahkan tes regresi Phase 34 (`BAGIAN`, `employeeNiks` + multi-dept scope, validasi 1.862 baris v30 & bebas kredensial, serta kontrak read-only Aspek 6), menyelaraskan hitungan view/ekspor `perf-arch.test.mjs`, menjalankan `node scripts/stamp-version.mjs` 2×, `compile_applet` + `lint_applet`, dan memverifikasi port `3000`.
+
+---
+
+## Phase 35: Audit Migrasi Live Supabase (`osjikdsebniwnzancsjl`), Perbaikan Tabel PA (`v31`) & Paginasi >1.000 Baris Rekap Jan–Nov
+
+### Segment 0: Temuan Audit Live Database & Plan Eksekusi
+- [x] **Sub-Segment 0.1 (Hasil Audit Live Database & Kesinambungan Fungsi)**:
+  - **Migrasi `v14`–`v28` (`20261210`–`20261224`)**: Seluruh 34+ tabel & 60 RPC aktif dan utuh (`ingest_attendance_batch_rpc` mempertahankan barrier `AS MATERIALIZED` + `statement_timeout` `v28` dan diff/HR-lock `v27`; `get_staff_attendance_computed_rpc` mempertahankan `usable_rank` `v27` & `p_mode` `v24`; seluruh RPC ops & `portal_settings` mengunci akses melalui `is_portal_admin()` / `is_root_admin()`).
+  - **Migrasi `v30` (`20261226_hrga_v30_hrms_jan_nov_seed_and_pa_scopes.sql`)**: Sudah dijalankan user di Supabase live — tabel `public.staff_attendance_monthly_recaps` berisi penuh **1.862 baris** (`month 1..11` tahun `2026`, `0` NIK kosong, `210` NIK unik, `161` cocok langsung ke `employees`), serta fungsi RLS `can_access_pa_record(text, text)` & `can_access_pa_department(text)` aktif.
+  - **Temuan Kritis 1 — Migrasi `v29` Terlewat Sebelum `v30`**:
+    - Tabel `public.performance_appraisals` belum terbentuk (`null`) sehingga 4 RLS policy scoped (`can_access_pa_record`) dari blok kondisional `v30` ikut terlewati, dan RPC `public.upsert_staff_monthly_recaps(jsonb)` juga belum tersedia.
+    - Menjalankan `v29` lama secara mentah berisiko menimpa 4 policy `performance_appraisals` kembali ke `can_access_pa_department` (merusak filter `employeeNiks` dari `v30`), sehingga dibuat migrasi perbaikan aman **`v31`** agar tidak merusak `v30` maupun `v14–v28`.
+  - **Temuan Kritis 2 — Batas 1.000 Baris PostgREST pada `loadMonthlyAttendanceRecaps()`**:
+    - Verifikasi REST langsung pada `staff_attendance_monthly_recaps?year=eq.2026` hanya mengembalikan **1.000 baris (`month 1..6`)**, memotong bulan **7–11 (Juli–November, 862 baris)** untuk *Staff >> Reports*, *Staff >> Performance Appraisal*, maupun Aspek 6 di `/PA`.
+  - **Temuan Kritis 3 — Sanitasi `status: 'empty'` pada `savePerformanceAppraisal()`**:
+    - Memastikan nilai `'empty'` dinormalisasi ke `'draft'` sebelum `UPSERT` agar tidak melanggar constraint `CHECK (status IN ('draft', 'submitted', 'finalized'))`.
+- [x] **Sub-Segment 0.2 (Plan Eksekusi Phase 35)**:
+  1. **Segment 1 — Migrasi Perbaikan Aman `v31` (`database/migrations/20261227_hrga_v31_pa_table_repair_and_recap_rpc.sql`)**: Buat `performance_appraisals` + indeks, pasang 4 RLS policy `can_access_pa_record` versi `v30`, buat `upsert_staff_monthly_recaps`, kunci akses `anon`, dan reload schema cache PostgREST tanpa menyentuh 1.862 baris `staff_attendance_monthly_recaps` maupun RPC `v14–v28`.
+  2. **Segment 2 — Paginasi & Sanitasi Status Client (`assets/js/views/ops-core.js`)**: Tambahkan loop `.range(offset, offset + 999)` pada `loadMonthlyAttendanceRecaps()` & `loadPerformanceAppraisals()` serta normalisasi status di `savePerformanceAppraisal()`.
+  3. **Segment 3 — Deploy Live, Uji Transaksional Rollback & Verifikasi Build**: Terapkan `v31` ke Supabase live, uji `BEGIN ... ROLLBACK` (Root Admin, scoped `PURCHASING` + `MAINTENANCE` + `employeeNiks`, penolakan lintas scope & `anon`), uji REST pagination penuh `1.862` baris bulan `1..11`, perbarui tes & `PROGRESS.md`, jalankan `stamp-version.mjs` 2×, `compile_applet` + `lint_applet`, dan cek bebas kredensial.
+
+### Segment 1: Migrasi Aman `v31` & Perbaikan Paginasi `ops-core.js`
+- [x] **Sub-Segment 1.1 (`database/migrations/20261227_hrga_v31_pa_table_repair_and_recap_rpc.sql`)**:
+  - Mendeploy `v31` ke project Supabase `osjikdsebniwnzancsjl` (`performance_appraisals` terpasang dengan RLS `true`, 4 policy `can_access_pa_record`, RPC `upsert_staff_monthly_recaps`, `anon` ditolak penuh, `staff_attendance_monthly_recaps` tetap utuh **1.862 baris**).
+- [x] **Sub-Segment 1.2 (`assets/js/views/ops-core.js`)**:
+  - Memperbarui `loadMonthlyAttendanceRecaps()` dan `loadPerformanceAppraisals()` agar memaginasi seluruh data dalam kelipatan `1.000` baris, serta memastikan `savePerformanceAppraisal()` memetakan status non-standar (termasuk `'empty'`) menjadi `'draft'`.
+
+### Segment 2: Verifikasi Live Database, Regresi & Build
+- [x] **Sub-Segment 2.1 (Uji Transaksional Rollback & Live REST Pagination)**:
+  - Uji transaksi `BEGIN; DO $$ ... $$; ROLLBACK;` sebagai `ROLE authenticated` berhasil (`TX_CONTINUITY_OK`): Root Admin & penilai scoped (`PURCHASING` + `MAINTENANCE` + NIK `ST240103`) tervalidasi tepat sementara NIK di luar cakupan (`QC` / `ST240104`) dan `st260501` tanpa izin PA ditolak, serta `upsert_staff_monthly_recaps` berjalan normal tanpa sisa data uji.
+  - Uji REST API berpaginasi mengembalikan seluruh **1.862 baris** (`month 1..11`) dan endpoint `/rest/v1/performance_appraisals` merespons `HTTP 200`.
+- [x] **Sub-Segment 2.2 (Tes Phase 35, Stamping, Compile, Lint & Secret Audit)**:
+  - Menambahkan tes regresi Phase 35 pada `tests/pa-logic.test.mjs`, menjalankan `stamp-version.mjs` 2×, memastikan 0 kebocoran token/password Supabase di repo, menjalankan `compile_applet` + `lint_applet`, dan memverifikasi server port `3000`.
+
