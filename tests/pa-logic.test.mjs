@@ -504,5 +504,71 @@ test('Phase 37: Indexed O(R) PA recap aggregation, loadPaWorkspaceBundle single-
   assert.match(opsPaViews, /schedulePreviewRender/);
 });
 
+test('Phase 38: PA Disiplin rubric text clean & Master Form PA exporter dynamically follows Master edits', async () => {
+  const { PA_ASPECTS } = await import('../assets/js/pa-logic.js');
+  const { buildPaWorkbookBuffer, parseZipEntries, buildZipBuffer } = await import('../scripts/pa-xlsx-exporter.mjs');
+
+  // 1. Disiplin rubric typos cleaned
+  const disp = PA_ASPECTS.find(a => a.key === 'aspect_6');
+  assert.ok(disp);
+  assert.ok(!disp.excelGroups[0].desc.includes('3xi'));
+  assert.ok(!disp.excelGroups[1].desc.includes('maksimal 2x atau lebih'));
+
+  // 2. Custom-edited Master Form PA template propagation (Print_Area + cell style cloning + non-overlapping merges + no-store fetch)
+  const os = await import('node:os');
+  const root = process.cwd();
+  const origBuf = fs.readFileSync(path.join(root, 'Master Form PA', 'Form (2).xlsx'));
+  const origEntries = parseZipEntries(origBuf);
+  const editedEntries = origEntries.map(e => ({ ...e, data: Buffer.from(e.data) }));
+  const wbEntry = editedEntries.find(e => e.name === 'xl/workbook.xml');
+  const stylesEntry = editedEntries.find(e => e.name === 'xl/styles.xml');
+  const sheet2Entry = editedEntries.find(e => e.name === 'xl/worksheets/sheet2.xml');
+
+  // Simulate user editing Print_Area and changing T16's custom font/border style on Master template
+  wbEntry.data = Buffer.from(
+    wbEntry.data.toString('utf8').replace('$B$2:$X$63', '$B$2:$X$66'),
+    'utf8'
+  );
+  const stylesText = stylesEntry.data.toString('utf8');
+  const cellXfsMatch = stylesText.match(/<cellXfs\s+count="(\d+)">([\s\S]*?)<\/cellXfs>/);
+  const customStyleIdx = Number(cellXfsMatch[1]);
+  const customXf = '<xf numFmtId="0" fontId="8" fillId="4" borderId="3" xfId="1" applyFont="1" applyFill="1" applyBorder="1"/>';
+  stylesEntry.data = Buffer.from(
+    stylesText.replace(/<cellXfs\s+count="\d+">[\s\S]*?<\/cellXfs>/, `<cellXfs count="${customStyleIdx + 1}">${cellXfsMatch[2]}${customXf}</cellXfs>`),
+    'utf8'
+  );
+  sheet2Entry.data = Buffer.from(
+    sheet2Entry.data.toString('utf8').replace(/<c\s+r="T16"\s+s="\d+"\s*\/>/, `<c r="T16" s="${customStyleIdx}"/>`),
+    'utf8'
+  );
+
+  const tmpMasterPath = path.join(os.tmpdir(), `pa-master-test-${Date.now()}.xlsx`);
+  fs.writeFileSync(tmpMasterPath, buildZipBuffer(editedEntries));
+  try {
+    const outBuf = buildPaWorkbookBuffer([
+      { appraisal_year: 2026, employee_no: 'ST 1001', employee_name: 'NAMA SATU', aspect_1: 20, aspect_6: 17, total_score: 90, step_plus: '+2' },
+      { appraisal_year: 2026, employee_no: 'ST 1002', employee_name: 'NAMA DUA', aspect_1: 18, aspect_6: 15, total_score: 82, step_plus: '+2' }
+    ], { templatePath: tmpMasterPath });
+
+    const outMap = new Map(parseZipEntries(outBuf).map(e => [e.name, e.data.toString('utf8')]));
+    assert.ok(outMap.get('xl/workbook.xml').includes('$B$2:$X$66'), 'Batch Print_Area must dynamically follow Master workbook.xml');
+    const outSheet1 = outMap.get('xl/worksheets/sheet1.xml');
+    const t16StyleMatch = outSheet1.match(/<c\s+r="T16"\s+s="(\d+)"/);
+    assert.ok(t16StyleMatch, 'T16 must be present with cloned style');
+    const outXfs = [...outMap.get('xl/styles.xml').match(/<cellXfs\s+count="\d+">([\s\S]*?)<\/cellXfs>/)[1].matchAll(/<xf\b[\s\S]*?(?:\/>|<\/xf>)/g)].map(m => m[0]);
+    const clonedXf = outXfs[Number(t16StyleMatch[1])];
+    assert.ok(clonedXf.includes('fontId="8"') && clonedXf.includes('fillId="4"') && clonedXf.includes('borderId="3"') && clonedXf.includes('horizontal="center"'),
+      'Cloned centered style must preserve user-edited Master fontId, fillId, and borderId');
+  } finally {
+    fs.rmSync(tmpMasterPath, { force: true });
+  }
+
+  // 3. Browser exporter uses cache: no-store so Master updates apply immediately
+  const paClientJs = fs.readFileSync(path.join(root, 'assets', 'js', 'pa-xlsx-client.js'), 'utf8');
+  assert.ok(paClientJs.includes("cache: 'no-store'") && !paClientJs.includes("cache: 'force-cache'"));
+  assert.ok(paClientJs.includes('resolveTargetWorksheetMeta') && paClientJs.includes('ensureCentered'));
+});
+
+
 
 

@@ -3,7 +3,10 @@ import {
   DEFAULT_OPS_SETTINGS,
   STAFF_ATTENDANCE_CODE_ORDER,
   DEFAULT_STAFF_CODEBOOK,
-  formatStaffMealCellBadge
+  formatStaffMealCellBadge,
+  resolveStaffReportSummaryColumns,
+  computeStaffReportSummaryMetrics,
+  formatReportMetricNumber
 } from '../ops-settings-logic.js?v=20261124-hrga-workspace-22';
 import {
   compactNik,
@@ -81,6 +84,18 @@ import {
   exportSheetXlsx
 } from './ops-core.js?v=20261124-hrga-workspace-22';
 
+const dmyCache = new Map();
+function formatDmyFast(iso) {
+  if (!iso) return '-';
+  let cached = dmyCache.get(iso);
+  if (!cached) {
+    cached = formatDmyDash(iso);
+    if (dmyCache.size > 4096) dmyCache.clear();
+    dmyCache.set(iso, cached);
+  }
+  return cached;
+}
+
 export async function renderStaffManagementView(host, ctx) {
   const todayIso = getLocalTodayIso();
   if (!host.dataset.staffDateFrom) host.dataset.staffDateFrom = todayIso;
@@ -137,16 +152,6 @@ export async function renderStaffManagementView(host, ctx) {
       rawEventCacheScope = scopeKey;
     }
     return rawEventByKeyCache;
-  };
-  const dmyCache = new Map();
-  const formatDmyFast = iso => {
-    if (!iso) return '-';
-    let cached = dmyCache.get(iso);
-    if (!cached) {
-      cached = formatDmyDash(iso);
-      dmyCache.set(iso, cached);
-    }
-    return cached;
   };
 
   let employees = [];
@@ -1445,6 +1450,8 @@ export async function renderStaffReportsView(host, ctx) {
     const totalCols = attCfg.includeHInReportTotals && !attCfg.staffReportTotalColumns.includes('H')
       ? ['H', ...attCfg.staffReportTotalColumns]
       : [...attCfg.staffReportTotalColumns];
+    const summaryColsMeta = resolveStaffReportSummaryColumns(state.settings);
+    const summaryCols = summaryColsMeta.columns;
 
     const absWin = getStaffPayrollPeriodWindow(periodKey, state.settings);
     const mealWin = getWeeklyMealPeriodWindow(mealAnchor, state.settings);
@@ -1500,6 +1507,13 @@ export async function renderStaffReportsView(host, ctx) {
         L: monthRecaps.reduce((s, r) => s + Number(r.l_days || 0), 0),
         DS: monthRecaps.reduce((s, r) => s + Number(r.ds_days || 0), 0)
       };
+      const summaryTotals = { H: 0, POT: 0, TOTAL: 0 };
+      monthRecaps.forEach(r => {
+        const sm = computeStaffReportSummaryMetrics(r, state.settings);
+        summaryTotals.H = Math.round((summaryTotals.H + sm.H) * 100) / 100;
+        summaryTotals.POT = Math.round((summaryTotals.POT + sm.POT) * 100) / 100;
+        summaryTotals.TOTAL = Math.round((summaryTotals.TOTAL + sm.TOTAL) * 100) / 100;
+      });
 
       const val = {
         isHistoricalMonthly: true,
@@ -1507,6 +1521,7 @@ export async function renderStaffReportsView(host, ctx) {
         recapCodes,
         monthlyRows: monthRecaps,
         monthlyTotals: totals,
+        summaryTotals,
         computed: null,
         absTotals: totals
       };
@@ -1557,7 +1572,14 @@ export async function renderStaffReportsView(host, ctx) {
         totalCols.forEach(c => {
           absTotalsVal[c] = filteredSummaries.reduce((s, r) => s + Number(r.counts?.[c] || 0), 0);
         });
-        const val = { computed: computedVal, absTotals: absTotalsVal };
+        const summaryTotalsVal = { H: 0, POT: 0, TOTAL: 0 };
+        filteredSummaries.forEach(r => {
+          const sm = computeStaffReportSummaryMetrics(r.counts, state.settings);
+          summaryTotalsVal.H = Math.round((summaryTotalsVal.H + sm.H) * 100) / 100;
+          summaryTotalsVal.POT = Math.round((summaryTotalsVal.POT + sm.POT) * 100) / 100;
+          summaryTotalsVal.TOTAL = Math.round((summaryTotalsVal.TOTAL + sm.TOTAL) * 100) / 100;
+        });
+        const val = { computed: computedVal, absTotals: absTotalsVal, summaryTotals: summaryTotalsVal };
         absReportMemo.set(memoKey, val);
         return val;
       }
@@ -1580,7 +1602,14 @@ export async function renderStaffReportsView(host, ctx) {
       totalCols.forEach(c => {
         absTotalsFallback[c] = computedFallback.summaries.reduce((s, r) => s + Number(r.counts?.[c] || 0), 0);
       });
-      const val = { computed: computedFallback, absTotals: absTotalsFallback };
+      const summaryTotalsFallback = { H: 0, POT: 0, TOTAL: 0 };
+      computedFallback.summaries.forEach(r => {
+        const sm = computeStaffReportSummaryMetrics(r.counts, state.settings);
+        summaryTotalsFallback.H = Math.round((summaryTotalsFallback.H + sm.H) * 100) / 100;
+        summaryTotalsFallback.POT = Math.round((summaryTotalsFallback.POT + sm.POT) * 100) / 100;
+        summaryTotalsFallback.TOTAL = Math.round((summaryTotalsFallback.TOTAL + sm.TOTAL) * 100) / 100;
+      });
+      const val = { computed: computedFallback, absTotals: absTotalsFallback, summaryTotals: summaryTotalsFallback };
       absReportMemo.set(memoKey, val);
       return val;
     };
@@ -1776,16 +1805,26 @@ export async function renderStaffReportsView(host, ctx) {
       for (let j = 0; j < totalCols.length; j++) {
         totCells += `<td class="num stf-tot-td">${r.counts[totalCols[j]] || 0}</td>`;
       }
+      if (summaryCols.length) {
+        const sm = computeStaffReportSummaryMetrics(r.counts, state.settings);
+        for (let k = 0; k < summaryCols.length; k++) {
+          const sc = summaryCols[k];
+          const val = formatReportMetricNumber(sm[sc.key]);
+          totCells += `<td class="num stf-tot-td stf-summary-end-td">${sc.key === 'TOTAL' ? `<b>${val}</b>` : val}</td>`;
+        }
+      }
       return `<tr><td class="${nameTd}"><b>${esc(r.employee_name)}</b></td><td class="${nikTd}"><code>${esc(r.employee_no)}</code></td>${dayCells}${totCells}</tr>`;
     };
 
     const buildAbsensiTableHtml = ({ forPrint = false } = {}) => {
       const absData = computed || getComputedAbsensi().computed;
       const totalsData = computed ? absTotals : getComputedAbsensi().absTotals;
+      const sumTotals = absCtx?.summaryTotals || getComputedAbsensi().summaryTotals || { H: 0, POT: 0, TOTAL: 0 };
       const colMeta = resolveAbsHolidayAndOffCols(absData);
       const cls = forPrint ? 'stf-print-table' : 'stf-matrix-table';
       const sunCls = forPrint ? 'stf-print-sun' : 'stf-col-sun';
-      const emptyAbsHtml = `<tr><td colspan="${2 + absData.window.dayMeta.length + totalCols.length}" class="empty">Tidak ada data staff.</td></tr>`;
+      const totalSpanCount = 2 + absData.window.dayMeta.length + totalCols.length + summaryCols.length;
+      const emptyAbsHtml = `<tr><td colspan="${totalSpanCount}" class="empty">Tidak ada data staff.</td></tr>`;
       return `
         <table class="${cls}" data-no-filter="true">
           <thead>
@@ -1794,6 +1833,7 @@ export async function renderStaffReportsView(host, ctx) {
               <th rowspan="2" class="${forPrint ? '' : 'stf-sticky-nik'}">NIK</th>
               <th colspan="${absData.window.dayMeta.length}">Tanggal (${esc(formatDmyDash(absData.window.startDate))} s/d ${esc(formatDmyDash(absData.window.endDate))})</th>
               <th colspan="${totalCols.length}">Total</th>
+              ${summaryCols.map(c => `<th rowspan="2" class="num stf-tot-th stf-summary-end-th" title="${c.key === 'POT' ? `L x ${esc(formatReportMetricNumber(summaryColsMeta.multiplier))}` : (c.key === 'TOTAL' ? 'H + POT' : 'Jumlah Hadir')}">${esc(c.label)}</th>`).join('')}
             </tr>
             <tr>
               ${absData.window.dayMeta.map(m => {
@@ -1818,6 +1858,7 @@ export async function renderStaffReportsView(host, ctx) {
                 <th colspan="2" class="l">TOTAL</th>
                 <th colspan="${absData.window.dayMeta.length}"></th>
                 ${totalCols.map(c => `<th class="num">${totalsData[c] || 0}</th>`).join('')}
+                ${summaryCols.map(c => `<th class="num stf-summary-end-td">${esc(formatReportMetricNumber(sumTotals[c.key] || 0))}</th>`).join('')}
               </tr>
             </tfoot>
           ` : ''}
@@ -2011,10 +2052,11 @@ export async function renderStaffReportsView(host, ctx) {
       const hCtx = absCtx || {};
       const rows = hCtx.monthlyRows || [];
       const totals = hCtx.monthlyTotals || {};
+      const sumTotals = hCtx.summaryTotals || { H: 0, POT: 0, TOTAL: 0 };
       const cls = forPrint ? 'stf-print-table' : 'stf-matrix-table';
       const emptyMsg = rows.length
         ? ''
-        : `<tr><td colspan="14" class="empty">Belum ada data rekap absensi untuk bulan ${esc(hCtx.monthLabel || periodKey)}.</td></tr>`;
+        : `<tr><td colspan="${14 + summaryCols.length}" class="empty">Belum ada data rekap absensi untuk bulan ${esc(hCtx.monthLabel || periodKey)}.</td></tr>`;
       return `
         <table class="${cls}" data-no-filter="true">
           <thead>
@@ -2033,10 +2075,13 @@ export async function renderStaffReportsView(host, ctx) {
               <th class="num stf-tot-th">L</th>
               <th class="num stf-tot-th">DS</th>
               <th class="l">Keterangan</th>
+              ${summaryCols.map(c => `<th class="num stf-tot-th stf-summary-end-th" title="${c.key === 'POT' ? `L x ${esc(formatReportMetricNumber(summaryColsMeta.multiplier))}` : (c.key === 'TOTAL' ? 'H + POT' : 'Jumlah Hadir')}">${esc(c.label)}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
-            ${rows.length ? rows.map((r, idx) => `
+            ${rows.length ? rows.map((r, idx) => {
+              const sm = computeStaffReportSummaryMetrics(r, state.settings);
+              return `
               <tr>
                 <td>${idx + 1}</td>
                 <td class="l"><b>${esc(r.employee_name)}</b></td>
@@ -2052,8 +2097,9 @@ export async function renderStaffReportsView(host, ctx) {
                 <td class="num stf-tot-td">${r.l_days || 0}</td>
                 <td class="num stf-tot-td">${r.ds_days || 0}</td>
                 <td class="l">${esc(r.keterangan || '-')}</td>
-              </tr>
-            `).join('') : emptyMsg}
+                ${summaryCols.map(c => `<td class="num stf-tot-td stf-summary-end-td">${c.key === 'TOTAL' ? `<b>${esc(formatReportMetricNumber(sm[c.key]))}</b>` : esc(formatReportMetricNumber(sm[c.key]))}</td>`).join('')}
+              </tr>`;
+            }).join('') : emptyMsg}
           </tbody>
           ${rows.length ? `
             <tfoot>
@@ -2069,6 +2115,7 @@ export async function renderStaffReportsView(host, ctx) {
                 <th class="num">${totals.L || 0}</th>
                 <th class="num">${totals.DS || 0}</th>
                 <th></th>
+                ${summaryCols.map(c => `<th class="num stf-summary-end-td">${esc(formatReportMetricNumber(sumTotals[c.key] || 0))}</th>`).join('')}
               </tr>
             </tfoot>
           ` : ''}
@@ -2083,6 +2130,7 @@ export async function renderStaffReportsView(host, ctx) {
       historicalMonthLabel: absCtx?.monthLabel || periodKey,
       monthlyRows: absCtx?.monthlyRows || [],
       totalCols,
+      summaryCols,
       computed,
       mealRep,
       groupedMeal,
@@ -2215,7 +2263,7 @@ export async function renderStaffReportsView(host, ctx) {
           {
             initialCount: 20,
             chunkSize: 25,
-            emptyHtml: `<tr><td colspan="${2 + computed.window.dayMeta.length + totalCols.length}" class="empty">Tidak ada data staff.</td></tr>`
+            emptyHtml: `<tr><td colspan="${2 + computed.window.dayMeta.length + totalCols.length + summaryCols.length}" class="empty">Tidak ada data staff.</td></tr>`
           }
         );
       }
@@ -2276,39 +2324,47 @@ export async function renderStaffReportsView(host, ctx) {
 
   host.querySelector('#ops-srep-xlsx')?.addEventListener('click', async () => {
     if (!currentReportCtx) return;
-    const { activeCard, periodKey, isHistoricalMonthly, historicalMonthLabel, monthlyRows, totalCols, computed, mealRep, groupedMeal } = currentReportCtx;
+    const { activeCard, periodKey, isHistoricalMonthly, historicalMonthLabel, monthlyRows, totalCols, summaryCols = [], computed, mealRep, groupedMeal } = currentReportCtx;
     if (activeCard === 'absensi') {
       if (isHistoricalMonthly) {
         const aoa = [
-          ['No', 'Nama', 'NIK', 'Departemen', 'S', 'I', 'A', 'T', 'PA', 'CT', 'PC', 'L', 'DS', 'Keterangan'],
-          ...(monthlyRows || []).map((r, i) => [
-            i + 1,
-            r.employee_name,
-            r.employee_no,
-            r.department || '-',
-            r.s_days || 0,
-            r.i_days || 0,
-            r.a_days || 0,
-            r.t_days || 0,
-            r.pa_days || 0,
-            r.ct_days || 0,
-            r.pc_days || 0,
-            r.l_days || 0,
-            r.ds_days || 0,
-            r.keterangan || ''
-          ])
+          ['No', 'Nama', 'NIK', 'Departemen', 'S', 'I', 'A', 'T', 'PA', 'CT', 'PC', 'L', 'DS', 'Keterangan', ...summaryCols.map(c => c.label)],
+          ...(monthlyRows || []).map((r, i) => {
+            const sm = computeStaffReportSummaryMetrics(r, state.settings);
+            return [
+              i + 1,
+              r.employee_name,
+              r.employee_no,
+              r.department || '-',
+              r.s_days || 0,
+              r.i_days || 0,
+              r.a_days || 0,
+              r.t_days || 0,
+              r.pa_days || 0,
+              r.ct_days || 0,
+              r.pc_days || 0,
+              r.l_days || 0,
+              r.ds_days || 0,
+              r.keterangan || '',
+              ...summaryCols.map(c => sm[c.key] ?? 0)
+            ];
+          })
         ];
         await exportSheetXlsx(`Rekap_Absensi_HRMS_${historicalMonthLabel.replace(/\s+/g, '_')}.xlsx`, 'Rekap HRMS', aoa);
         return;
       }
       const aoa = [
-        ['Nama', 'NIK', ...computed.window.dayMeta.map(m => `${String(m.dayNum).padStart(2, '0')}/${String(m.monthNum).padStart(2, '0')}`), ...totalCols],
-        ...computed.summaries.map(r => [
-          r.employee_name,
-          r.employee_no,
-          ...r.days.map(d => (d.code === 'PERLU_PEMERIKSAAN_HR' ? '' : (d.code || ''))),
-          ...totalCols.map(c => r.counts[c] || 0)
-        ])
+        ['Nama', 'NIK', ...computed.window.dayMeta.map(m => `${String(m.dayNum).padStart(2, '0')}/${String(m.monthNum).padStart(2, '0')}`), ...totalCols, ...summaryCols.map(c => c.label)],
+        ...computed.summaries.map(r => {
+          const sm = computeStaffReportSummaryMetrics(r.counts, state.settings);
+          return [
+            r.employee_name,
+            r.employee_no,
+            ...r.days.map(d => (d.code === 'PERLU_PEMERIKSAAN_HR' ? '' : (d.code || ''))),
+            ...totalCols.map(c => r.counts[c] || 0),
+            ...summaryCols.map(c => sm[c.key] ?? 0)
+          ];
+        })
       ];
       await exportSheetXlsx(`Report_Absensi_Staff_${periodKey}.xlsx`, 'Report Absensi', aoa);
     } else {

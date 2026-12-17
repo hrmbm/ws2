@@ -663,7 +663,8 @@ test('Phase 26: Restructured sidebar, clean Directory, Staff Management priority
     'attendanceUpload',
     'attendanceStaffManagement',
     'attendanceStaffReports',
-    'performanceAppraisal'
+    'performanceAppraisal',
+    'employeeAssistance'
   ]);
   const sysGroupMatch = indexHtml.match(/id="group-access"[\s\S]*?<\/nav>/);
   assert.ok(sysGroupMatch && sysGroupMatch[0].includes('data-view="attendanceCalendar"') && sysGroupMatch[0].includes('data-view="attendanceStaffHoliday"'));
@@ -1359,6 +1360,47 @@ test('Phase 37: SQL v32 4-tier Ekstra Meal + [LEWAT_HARI] overnight alignment, g
   assert.ok(cssSrc.includes('.pa-roster-table tbody tr.pa-roster-row') && cssSrc.includes('content-visibility: auto'));
   assert.ok(cssSrc.includes('.pa-master-wrap') && cssSrc.includes('contain: layout style'));
 });
+
+test('Phase 38: formatDmyFast hoist, Recruitment Settings cleanup, Employee Asistance v33 & ops-views 35-export budget', async () => {
+  // 1. ops-views.js budget preserved at exact 35 exports and < 8 KB
+  const facadeText = readText('assets/js/ops-views.js');
+  assert.ok(Buffer.byteLength(facadeText, 'utf8') < 8 * 1024, 'ops-views.js facade must remain < 8 KB');
+  const opsMod = await import('../assets/js/ops-views.js');
+  assert.equal(Object.keys(opsMod).length, 35, 'ops-views.js facade must preserve exact 35 public exports');
+
+  // 2. formatDmyFast hoisted to top-level in ops-staff-views.js and accessible to renderStaffReportsView
+  const staffViewsJs = readText('assets/js/views/ops-staff-views.js');
+  const fnIdx = staffViewsJs.indexOf('function formatDmyFast(');
+  const mgmtIdx = staffViewsJs.indexOf('export async function renderStaffManagementView(');
+  assert.ok(fnIdx > 0 && fnIdx < mgmtIdx, 'formatDmyFast must be defined at module top-level before renderStaffManagementView');
+  assert.ok(staffViewsJs.includes('summaryCols') && staffViewsJs.includes('stf-summary-end-th'));
+
+  // 3. Recruitment Settings duplicate removed from admin.js & delegated to admin-recruitment-settings.js
+  const adminCoreJs = readText('assets/js/admin.js');
+  assert.ok(!adminCoreJs.includes('STAGE2_SECTION_META'), 'Stale STAGE2_SECTION_META code must be removed from admin.js');
+  assert.ok(!adminCoreJs.includes('function renderRecruitTabBody'), 'Duplicate renderRecruitTabBody must be removed from admin.js');
+  assert.ok(adminCoreJs.includes('loadAdminRecruitmentSettingsModule'), 'admin.js must delegate Recruitment Settings to admin-recruitment-settings.js');
+  assert.ok(fs.statSync(path.join(ROOT, 'assets/js/admin.js')).size < 390 * 1024, 'Trimmed admin.js must stay lean (< 390 KB)');
+
+  // 4. Employee Asistance wiring, UI columns, & SQL v33 security checks
+  const indexHtml = readText('index.html');
+  const wsLogic = readText('assets/js/workspace-logic.js');
+  const astViewsJs = readText('assets/js/views/ops-assistance-views.js');
+  const sqlV33 = readText('database/migrations/20261229_hrga_v33_employee_assistance.sql');
+
+  assert.ok(indexHtml.includes('data-view="employeeAssistance"'));
+  assert.ok(wsLogic.includes("view: 'employeeAssistance'"));
+  assert.ok(adminCoreJs.includes('loadOpsAssistanceModule') && adminCoreJs.includes("view === 'employeeAssistance'"));
+  assert.ok(astViewsJs.includes('Engagement') || astViewsJs.includes('ASSISTANCE_FOLLOW_UP_TYPES'));
+  assert.ok(astViewsJs.includes('Jenis Tindak lanjut / tanggal') && astViewsJs.includes('Feed back / tanggal'));
+  assert.ok(!astViewsJs.includes('window.alert') && !astViewsJs.includes('window.open'));
+
+  assert.ok(sqlV33.includes('CREATE TABLE IF NOT EXISTS public.employee_assistance_records'));
+  assert.ok(sqlV33.includes('ENABLE ROW LEVEL SECURITY') && sqlV33.includes('is_portal_admin()'));
+  assert.ok(sqlV33.includes('REVOKE ALL ON FUNCTION public.get_employee_assistance_bundle_rpc(date, date) FROM PUBLIC, anon'));
+  assert.ok(sqlV33.includes('Sakit >= 3 Hari') && sqlV33.includes('Mangkir (A) >= 1 Hari'));
+});
+
 
 
 

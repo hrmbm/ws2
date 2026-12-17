@@ -203,8 +203,8 @@ export const PA_ASPECTS = [
       { key: 'baik', label: 'Baik', min: 17, max: 20, text: 'Datang terlambat hanya 1x didalam 1 bulan atau tidak pernah sama sekali / Tidak pernah mengajukan izin tidak bekerja didalam 1 bulan / Izin datang siang atau pulang lebih cepat hanya 1x didalam 1 bulan' }
     ],
     excelGroups: [
-      { label: 'Kurang', rangeText: '1 - 4', desc: 'Datang terlambat 5x atau lebih didalam 1 bulan\nIzin tidak bekerja 3xi atau lebih didalam 1 bulan\nIzin datang siang atau pulang lebih cepat 3x atau lebih didalam 1 bulan' },
-      { label: 'Cukup', rangeText: '9 - 12', desc: 'Datang terlambat maksimal 3x didalam 1 bulan\nIzin tidak bekerja maksimal 2x atau lebih didalam 1 bulan\nIzin datang siang atau pulang lebih cepat maksimal 2x didalam 1 bulan' },
+      { label: 'Kurang', rangeText: '1 - 4', desc: 'Datang terlambat 5x atau lebih didalam 1 bulan\nIzin tidak bekerja 3x atau lebih didalam 1 bulan\nIzin datang siang atau pulang lebih cepat 3x atau lebih didalam 1 bulan' },
+      { label: 'Cukup', rangeText: '9 - 12', desc: 'Datang terlambat maksimal 3x didalam 1 bulan\nIzin tidak bekerja maksimal 2x didalam 1 bulan\nIzin datang siang atau pulang lebih cepat maksimal 2x didalam 1 bulan' },
       { label: 'Baik', rangeText: '17 - 20', desc: 'Datang terlambat hanya 1x didalam 1 bulan atau tidak pernah sama sekali\nTidak pernah mengajukan izin tidak bekerja didalam 1 bulan\nIzin datang siang atau pulang lebih cepat hanya 1x didalam 1 bulan' }
     ]
   }

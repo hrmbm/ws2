@@ -1,16 +1,13 @@
 // Browser-native Lossless Master Form PA XLSX Exporter
-// Fetches ./Master Form PA/Form (2).xlsx via GET (cached in memory), clones Sheet "Baru" ($B$2:$X$63),
-// injects cell values directly into OOXML, and packages a valid ZIP archive using Web Compression Streams
-// so both single and batch exports work with zero server dependency (eliminates HTTP 405 on static hosts).
+// Dynamically reads ./Master Form PA/Form (2).xlsx via GET (cache: 'no-store' so edits to master file reflect immediately),
+// resolves the active visible sheet & Print_Area from workbook.xml, preserves & clones master cell styles dynamically,
+// injects cell values directly into OOXML, and packages a valid ZIP archive using Web Compression Streams.
 
 import { PA_DEFAULT_HRD_REVIEWER, toProperCaseName } from './pa-logic.js?v=20261124-hrga-workspace-22';
 
 const TEMPLATE_URL = new URL('../../Master Form PA/Form (2).xlsx', import.meta.url).href;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8');
-
-let cachedTemplateBytes = null;
-let templateFetchPromise = null;
 
 const CRC_TABLE = (() => {
   const tbl = new Uint32Array(256);
@@ -70,7 +67,7 @@ async function inflateRawBytes(bytes) {
 }
 
 async function deflateRawBytes(bytes) {
-  if (!bytes.length) return bytes;
+  if (!bytes.length) return { method: 0, data: bytes };
   if (typeof CompressionStream === 'function') {
     try {
       const compressed = await runStreamTransform(bytes, new CompressionStream('deflate-raw'));
@@ -237,7 +234,7 @@ export async function buildZipBytes(entries = []) {
   eocdView.setUint32(16, offset, true);
   eocdView.setUint16(20, 0, true);
 
-  let totalLen = offset + cdLen + eocd.length;
+  const totalLen = offset + cdLen + eocd.length;
   const out = new Uint8Array(totalLen);
   let cursor = 0;
   for (const p of localParts) { out.set(p, cursor); cursor += p.length; }
@@ -258,102 +255,354 @@ function escapeXmlAttr(val = '') {
   return escapeXmlText(val).replace(/"/g, '&quot;');
 }
 
-function setCellValueInSheetXml(xmlText, cellRef, { value, type = 'auto', styleOverride = null } = {}) {
-  const cellRegex = new RegExp(`<c\\s+r="${cellRef}"([^/>]*)(?:/>|>[\\s\\S]*?</c>)`);
-  const match = xmlText.match(cellRegex);
-  if (!match) return xmlText;
-
-  const attrs = match[1] || '';
-  const origStyleMatch = attrs.match(/\bs="(\d+)"/);
-  const styleId = styleOverride !== null && styleOverride !== undefined
-    ? String(styleOverride)
-    : (origStyleMatch ? origStyleMatch[1] : '');
-  const sAttr = styleId ? ` s="${styleId}"` : '';
-
-  if (value === null || value === undefined || value === '') {
-    return xmlText.replace(cellRegex, () => `<c r="${cellRef}"${sAttr}/>`);
+function colLettersToNum(letters = '') {
+  let n = 0;
+  const up = String(letters || '').toUpperCase();
+  for (let i = 0; i < up.length; i++) {
+    n = n * 26 + (up.charCodeAt(i) - 64);
   }
-
-  const isNumeric = type === 'number' || (type === 'auto' && typeof value === 'number' && Number.isFinite(value));
-  if (isNumeric) {
-    const numVal = Number(value);
-    if (!Number.isFinite(numVal)) {
-      return xmlText.replace(cellRegex, () => `<c r="${cellRef}"${sAttr}/>`);
-    }
-    return xmlText.replace(cellRegex, () => `<c r="${cellRef}"${sAttr}><v>${numVal}</v></c>`);
-  }
-
-  const escaped = escapeXmlText(String(value));
-  return xmlText.replace(
-    cellRegex,
-    () => `<c r="${cellRef}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${escaped}</t></is></c>`
-  );
+  return n;
 }
 
-function ensureMergesInSheetXml(xmlText, extraRefs = []) {
-  const blockMatch = xmlText.match(/<mergeCells\s+count="(\d+)">([\s\S]*?)<\/mergeCells>/);
-  if (!blockMatch) return xmlText;
-
-  const existingRefs = [];
-  const seen = new Set();
-  for (const m of blockMatch[2].matchAll(/<mergeCell\s+ref="([^"]+)"\s*\/>/g)) {
-    const ref = m[1];
-    if (!seen.has(ref)) {
-      seen.add(ref);
-      existingRefs.push(ref);
-    }
-  }
-  for (const ref of extraRefs) {
-    if (ref && !seen.has(ref)) {
-      seen.add(ref);
-      existingRefs.push(ref);
-    }
-  }
-  const inner = existingRefs.map(r => `<mergeCell ref="${r}"/>`).join('');
-  return xmlText.replace(
-    /<mergeCells\s+count="\d+">[\s\S]*?<\/mergeCells>/,
-    `<mergeCells count="${existingRefs.length}">${inner}</mergeCells>`
-  );
+function parseCellRefParts(ref = '') {
+  const m = String(ref || '').trim().toUpperCase().match(/^\$?([A-Z]+)\$?(\d+)$/);
+  if (!m) return null;
+  return { colLetters: m[1], col: colLettersToNum(m[1]), row: Number(m[2]) };
 }
 
-function appendCenteredScoreStyles(stylesXmlText) {
+function parseRangeRect(rangeStr = '') {
+  const clean = String(rangeStr || '').trim();
+  const [startStr, endStr] = clean.split(':');
+  const start = parseCellRefParts(startStr);
+  const end = parseCellRefParts(endStr || startStr);
+  if (!start || !end) return null;
+  return {
+    r1: Math.min(start.row, end.row),
+    c1: Math.min(start.col, end.col),
+    r2: Math.max(start.row, end.row),
+    c2: Math.max(start.col, end.col)
+  };
+}
+
+function rangesOverlap(a, b) {
+  if (!a || !b) return false;
+  return !(a.r2 < b.r1 || b.r2 < a.r1 || a.c2 < b.c1 || b.c2 < a.c1);
+}
+
+function parseXmlAttr(tagText = '', attrName = '') {
+  const rx = new RegExp(`\\b${attrName}\\s*=\\s*"([^"]*)"`, 'i');
+  const m = String(tagText || '').match(rx);
+  return m ? m[1] : '';
+}
+
+function normalizeWorksheetTargetPath(rawTarget = '') {
+  let t = String(rawTarget || '').trim().replace(/\\/g, '/');
+  if (t.startsWith('/')) t = t.slice(1);
+  if (t.startsWith('xl/')) return t;
+  return `xl/${t}`;
+}
+
+function resolveTargetWorksheetMeta(entryMap) {
+  const fallback = {
+    sheetPath: 'xl/worksheets/sheet2.xml',
+    relsPath: 'xl/worksheets/_rels/sheet2.xml.rels',
+    printAreaRange: '$B$2:$X$63'
+  };
+
+  const wbEntry = entryMap.get('xl/workbook.xml');
+  if (!wbEntry) return fallback;
+  const wbXml = textDecoder.decode(wbEntry.data);
+
+  const relMap = new Map();
+  const wbRelsEntry = entryMap.get('xl/_rels/workbook.xml.rels');
+  if (wbRelsEntry) {
+    const wbRelsXml = textDecoder.decode(wbRelsEntry.data);
+    for (const m of wbRelsXml.matchAll(/<Relationship\b[^>]*>/g)) {
+      const tag = m[0];
+      const id = parseXmlAttr(tag, 'Id');
+      const target = parseXmlAttr(tag, 'Target');
+      const type = parseXmlAttr(tag, 'Type');
+      if (id && target && (!type || type.endsWith('/worksheet'))) {
+        relMap.set(id, normalizeWorksheetTargetPath(target));
+      }
+    }
+  }
+
+  const sheets = [];
+  let idx = 0;
+  for (const m of wbXml.matchAll(/<sheet\b[^>]*>/g)) {
+    const tag = m[0];
+    const name = parseXmlAttr(tag, 'name');
+    const state = parseXmlAttr(tag, 'state').toLowerCase();
+    const rId = parseXmlAttr(tag, 'r:id') || parseXmlAttr(tag, 'id');
+    const sheetPath = relMap.get(rId) || '';
+    if (sheetPath && entryMap.has(sheetPath)) {
+      sheets.push({ index: idx, name, state, rId, sheetPath });
+    }
+    idx += 1;
+  }
+
+  if (!sheets.length) return fallback;
+
+  const picked =
+    sheets.find(s => s.name.toLowerCase() === 'baru' && s.state !== 'hidden' && s.state !== 'veryhidden') ||
+    sheets.find(s => s.name.toLowerCase() === 'baru') ||
+    sheets.find(s => s.state !== 'hidden' && s.state !== 'veryhidden') ||
+    sheets[0];
+
+  const sheetFileName = picked.sheetPath.split('/').pop();
+  const relsPath = `xl/worksheets/_rels/${sheetFileName}.rels`;
+
+  let printAreaRange = fallback.printAreaRange;
+  const escapedSheetName = picked.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const dnRegex = /<definedName\b([^>]*)>([\s\S]*?)<\/definedName>/g;
+  for (const m of wbXml.matchAll(dnRegex)) {
+    const attrs = m[1] || '';
+    const dnName = parseXmlAttr(attrs, 'name');
+    if (dnName !== '_xlnm.Print_Area') continue;
+    const localId = parseXmlAttr(attrs, 'localSheetId');
+    const body = String(m[2] || '').trim();
+    const matchesByIdx = localId !== '' && Number(localId) === picked.index;
+    const matchesByName = new RegExp(`^'?${escapedSheetName}'?!`, 'i').test(body);
+    if (matchesByIdx || matchesByName) {
+      const bangIdx = body.lastIndexOf('!');
+      if (bangIdx >= 0 && body.slice(bangIdx + 1).trim()) {
+        printAreaRange = body.slice(bangIdx + 1).trim();
+        break;
+      }
+    }
+  }
+
+  return {
+    sheetPath: picked.sheetPath,
+    relsPath,
+    printAreaRange,
+    sheetName: picked.name
+  };
+}
+
+function createStyleContext(stylesXmlText) {
   const match = stylesXmlText.match(/<cellXfs\s+count="(\d+)">([\s\S]*?)<\/cellXfs>/);
   if (!match) {
-    return { stylesXml: stylesXmlText, styleIds: {} };
+    return {
+      hasCellXfs: false,
+      stylesXml: stylesXmlText,
+      xfList: [],
+      centeredCache: new Map(),
+      ensureCentered(origStyleId) {
+        return origStyleId;
+      },
+      toXml() {
+        return stylesXmlText;
+      }
+    };
   }
-  const origCount = Number(match[1]);
-  const baseBody = match[2];
-  const extraXfs = [
-    '<xf numFmtId="0" fontId="9" fillId="0" borderId="1" xfId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>',
-    '<xf numFmtId="0" fontId="9" fillId="0" borderId="4" xfId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>',
-    '<xf numFmtId="0" fontId="9" fillId="5" borderId="1" xfId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>',
-    '<xf numFmtId="0" fontId="10" fillId="3" borderId="5" xfId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
-  ];
 
-  const newCount = origCount + extraXfs.length;
-  const updated = stylesXmlText.replace(
-    /<cellXfs\s+count="\d+">[\s\S]*?<\/cellXfs>/,
-    `<cellXfs count="${newCount}">${baseBody}${extraXfs.join('')}</cellXfs>`
-  );
+  const xfList = [];
+  for (const m of match[2].matchAll(/<xf\b[\s\S]*?(?:\/>|<\/xf>)/g)) {
+    xfList.push(m[0]);
+  }
+  const centeredCache = new Map();
+
+  function ensureCentered(origStyleId) {
+    if (origStyleId === null || origStyleId === undefined || origStyleId === '') return null;
+    const idx = Number(origStyleId);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= xfList.length) return origStyleId;
+    if (centeredCache.has(idx)) return centeredCache.get(idx);
+
+    const xf = xfList[idx];
+    if (/horizontal\s*=\s*"center"/i.test(xf) && /vertical\s*=\s*"center"/i.test(xf)) {
+      centeredCache.set(idx, idx);
+      return idx;
+    }
+
+    let cloned;
+    if (xf.endsWith('/>')) {
+      let openAttrs = xf.slice(3, -2).trim();
+      if (!/\bapplyAlignment=/.test(openAttrs)) {
+        openAttrs += ' applyAlignment="1"';
+      } else {
+        openAttrs = openAttrs.replace(/\bapplyAlignment="[^"]*"/, 'applyAlignment="1"');
+      }
+      cloned = `<xf ${openAttrs}><alignment horizontal="center" vertical="center"/></xf>`;
+    } else {
+      const openMatch = xf.match(/^<xf\b([^>]*)>([\s\S]*)<\/xf>$/);
+      if (!openMatch) {
+        centeredCache.set(idx, idx);
+        return idx;
+      }
+      let openAttrs = openMatch[1].trim();
+      let inner = openMatch[2] || '';
+      if (!/\bapplyAlignment=/.test(openAttrs)) {
+        openAttrs += ' applyAlignment="1"';
+      } else {
+        openAttrs = openAttrs.replace(/\bapplyAlignment="[^"]*"/, 'applyAlignment="1"');
+      }
+      if (/<alignment\b[^>]*\/>/.test(inner)) {
+        inner = inner.replace(/<alignment\b([^>]*)\/>/, (_, alAttrs) => {
+          let updatedAl = alAttrs || '';
+          updatedAl = /\bhorizontal=/.test(updatedAl)
+            ? updatedAl.replace(/\bhorizontal="[^"]*"/, 'horizontal="center"')
+            : `${updatedAl} horizontal="center"`;
+          updatedAl = /\bvertical=/.test(updatedAl)
+            ? updatedAl.replace(/\bvertical="[^"]*"/, 'vertical="center"')
+            : `${updatedAl} vertical="center"`;
+          return `<alignment${updatedAl}/>`;
+        });
+      } else {
+        inner += '<alignment horizontal="center" vertical="center"/>';
+      }
+      cloned = `<xf ${openAttrs}>${inner}</xf>`;
+    }
+
+    const newIdx = xfList.length;
+    xfList.push(cloned);
+    centeredCache.set(idx, newIdx);
+    return newIdx;
+  }
+
   return {
-    stylesXml: updated,
-    styleIds: {
-      scoreTopWhite: origCount,
-      scoreLeftWhite: origCount + 1,
-      scoreTopBlue: origCount + 2,
-      warningCenter: origCount + 3,
-      absenceCenterBlue: 96
+    hasCellXfs: true,
+    xfList,
+    centeredCache,
+    ensureCentered,
+    toXml() {
+      return stylesXmlText.replace(
+        /<cellXfs\s+count="\d+">[\s\S]*?<\/cellXfs>/,
+        `<cellXfs count="${xfList.length}">${xfList.join('')}</cellXfs>`
+      );
     }
   };
 }
 
-function populatePaSheetXml(templateSheetXml, record = {}, styleIds = {}) {
+function buildCellTag(cellRef, sAttr, value, type = 'auto') {
+  if (value === null || value === undefined || value === '') {
+    return `<c r="${cellRef}"${sAttr}/>`;
+  }
+  const isNumeric = type === 'number' || (type === 'auto' && typeof value === 'number' && Number.isFinite(value));
+  if (isNumeric) {
+    const numVal = Number(value);
+    if (!Number.isFinite(numVal)) {
+      return `<c r="${cellRef}"${sAttr}/>`;
+    }
+    return `<c r="${cellRef}"${sAttr}><v>${numVal}</v></c>`;
+  }
+  const escaped = escapeXmlText(String(value));
+  return `<c r="${cellRef}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${escaped}</t></is></c>`;
+}
+
+function setCellValueInSheetXml(xmlText, cellRef, { value, type = 'auto', styleOverride = null, styleResolver = null } = {}) {
+  const cellRegex = new RegExp(`<c\\s+r="${cellRef}"([^/>]*)(?:/>|>[\\s\\S]*?</c>)`);
+  const match = xmlText.match(cellRegex);
+
+  if (match) {
+    const attrs = match[1] || '';
+    const origStyleMatch = attrs.match(/\bs="(\d+)"/);
+    const origStyleId = origStyleMatch ? origStyleMatch[1] : '';
+    let resolvedStyle = styleOverride !== null && styleOverride !== undefined
+      ? String(styleOverride)
+      : origStyleId;
+    if (typeof styleResolver === 'function' && origStyleId !== '') {
+      const nextStyle = styleResolver(origStyleId);
+      if (nextStyle !== null && nextStyle !== undefined && nextStyle !== '') {
+        resolvedStyle = String(nextStyle);
+      }
+    }
+    const sAttr = resolvedStyle ? ` s="${resolvedStyle}"` : '';
+    const replacement = buildCellTag(cellRef, sAttr, value, type);
+    return xmlText.replace(cellRegex, () => replacement);
+  }
+
+  // If the cell was removed from XML (e.g. cleared in Excel), insert it cleanly into <row r="ROW">
+  if (value === null || value === undefined || value === '') {
+    return xmlText;
+  }
+  const refParts = parseCellRefParts(cellRef);
+  if (!refParts) return xmlText;
+
+  const sAttr = styleOverride !== null && styleOverride !== undefined ? ` s="${styleOverride}"` : '';
+  const newCellTag = buildCellTag(cellRef, sAttr, value, type);
+  const rowRegex = new RegExp(`(<row\\b[^>]*\\br="${refParts.row}"[^>]*>)([\\s\\S]*?)(</row>)`);
+  const rowMatch = xmlText.match(rowRegex);
+  if (!rowMatch) return xmlText;
+
+  const rowInner = rowMatch[2] || '';
+  let inserted = false;
+  let resultInner = '';
+  let lastIndex = 0;
+  for (const cm of rowInner.matchAll(/<c\s+r="([A-Z]+\d+)"[^>]*(?:\/>|>[\s\S]*?<\/c>)/g)) {
+    const cParts = parseCellRefParts(cm[1]);
+    if (!inserted && cParts && cParts.col > refParts.col) {
+      resultInner += rowInner.slice(lastIndex, cm.index) + newCellTag;
+      lastIndex = cm.index;
+      inserted = true;
+      break;
+    }
+  }
+  if (!inserted) {
+    resultInner = rowInner + newCellTag;
+  } else {
+    resultInner += rowInner.slice(lastIndex);
+  }
+  return xmlText.replace(rowRegex, () => `${rowMatch[1]}${resultInner}${rowMatch[3]}`);
+}
+
+function ensureMergesInSheetXml(xmlText, extraRefs = []) {
+  const blockMatch = xmlText.match(/<mergeCells\s+count="(\d+)">([\s\S]*?)<\/mergeCells>/);
+  const existingRefs = [];
+  const existingRects = [];
+  const seen = new Set();
+
+  if (blockMatch) {
+    for (const m of blockMatch[2].matchAll(/<mergeCell\s+ref="([^"]+)"\s*\/>/g)) {
+      const ref = m[1];
+      if (!seen.has(ref)) {
+        seen.add(ref);
+        existingRefs.push(ref);
+        const rect = parseRangeRect(ref);
+        if (rect) existingRects.push(rect);
+      }
+    }
+  }
+
+  for (const ref of extraRefs) {
+    if (!ref || seen.has(ref)) continue;
+    const candidateRect = parseRangeRect(ref);
+    if (!candidateRect) continue;
+    const overlapsExisting = existingRects.some(rect => rangesOverlap(rect, candidateRect));
+    if (overlapsExisting) continue;
+    seen.add(ref);
+    existingRefs.push(ref);
+    existingRects.push(candidateRect);
+  }
+
+  if (!existingRefs.length) return xmlText;
+  const inner = existingRefs.map(r => `<mergeCell ref="${r}"/>`).join('');
+  if (blockMatch) {
+    return xmlText.replace(
+      /<mergeCells\s+count="\d+">[\s\S]*?<\/mergeCells>/,
+      `<mergeCells count="${existingRefs.length}">${inner}</mergeCells>`
+    );
+  }
+
+  const mergeBlock = `<mergeCells count="${existingRefs.length}">${inner}</mergeCells>`;
+  if (/<pageMargins\b/.test(xmlText)) {
+    return xmlText.replace(/<pageMargins\b/, `${mergeBlock}<pageMargins`);
+  }
+  return xmlText.replace('</worksheet>', `${mergeBlock}</worksheet>`);
+}
+
+function populatePaSheetXml(templateSheetXml, record = {}, styleCtx = null) {
   let xml = templateSheetXml;
 
   const year = Number(record.appraisal_year || 2026);
   const att = record.attendance_1yr && typeof record.attendance_1yr === 'object' ? record.attendance_1yr : {};
   const warn = record.warnings && typeof record.warnings === 'object' ? record.warnings : {};
+  const centerResolver = styleCtx && typeof styleCtx.ensureCentered === 'function'
+    ? origId => styleCtx.ensureCentered(origId)
+    : null;
 
+  // Add default merges only if they do NOT overlap any existing/customized merges in Master Excel
   xml = ensureMergesInSheetXml(xml, [
     'F6:R6', 'F7:R7', 'F8:R8', 'F9:R9',
     'F53:I53', 'F54:I54', 'F55:I55',
@@ -372,12 +621,12 @@ function populatePaSheetXml(templateSheetXml, record = {}, styleIds = {}) {
   xml = setCellValueInSheetXml(xml, 'F9', { value: String(record.position || '-') });
 
   const numOrBlank = v => (v === null || v === undefined || v === '' ? '' : Number(v));
-  xml = setCellValueInSheetXml(xml, 'T16', { value: numOrBlank(record.aspect_1), type: 'number', styleOverride: styleIds.scoreTopWhite });
-  xml = setCellValueInSheetXml(xml, 'T22', { value: numOrBlank(record.aspect_2), type: 'number', styleOverride: styleIds.scoreTopWhite });
-  xml = setCellValueInSheetXml(xml, 'T30', { value: numOrBlank(record.aspect_3), type: 'number', styleOverride: styleIds.scoreTopWhite });
-  xml = setCellValueInSheetXml(xml, 'T36', { value: numOrBlank(record.aspect_4), type: 'number', styleOverride: styleIds.scoreLeftWhite });
-  xml = setCellValueInSheetXml(xml, 'T42', { value: numOrBlank(record.aspect_5), type: 'number', styleOverride: styleIds.scoreLeftWhite });
-  xml = setCellValueInSheetXml(xml, 'T48', { value: numOrBlank(record.aspect_6), type: 'number', styleOverride: styleIds.scoreTopBlue });
+  xml = setCellValueInSheetXml(xml, 'T16', { value: numOrBlank(record.aspect_1), type: 'number', styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'T22', { value: numOrBlank(record.aspect_2), type: 'number', styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'T30', { value: numOrBlank(record.aspect_3), type: 'number', styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'T36', { value: numOrBlank(record.aspect_4), type: 'number', styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'T42', { value: numOrBlank(record.aspect_5), type: 'number', styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'T48', { value: numOrBlank(record.aspect_6), type: 'number', styleResolver: centerResolver });
 
   xml = setCellValueInSheetXml(xml, 'F53', { value: toProperCaseName(record.penilai_1 || '') });
   xml = setCellValueInSheetXml(xml, 'F54', { value: toProperCaseName(record.penilai_2 || '') });
@@ -399,22 +648,22 @@ function populatePaSheetXml(templateSheetXml, record = {}, styleIds = {}) {
     const n = Number(v || 0);
     return n > 0 ? n : '-';
   };
-  xml = setCellValueInSheetXml(xml, 'K54', { value: formatWarn(warn.tgrn_tertulis), styleOverride: styleIds.warningCenter });
-  xml = setCellValueInSheetXml(xml, 'M54', { value: formatWarn(warn.sp1), styleOverride: styleIds.warningCenter });
-  xml = setCellValueInSheetXml(xml, 'O54', { value: formatWarn(warn.sp2), styleOverride: styleIds.warningCenter });
-  xml = setCellValueInSheetXml(xml, 'Q54', { value: formatWarn(warn.sp3), styleOverride: styleIds.warningCenter });
+  xml = setCellValueInSheetXml(xml, 'K54', { value: formatWarn(warn.tgrn_tertulis), styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'M54', { value: formatWarn(warn.sp1), styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'O54', { value: formatWarn(warn.sp2), styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'Q54', { value: formatWarn(warn.sp3), styleResolver: centerResolver });
 
   const zeroOrNum = v => {
     const n = Number(v || 0);
     return Number.isFinite(n) ? n : 0;
   };
-  xml = setCellValueInSheetXml(xml, 'K58', { value: zeroOrNum(att.terlambat), type: 'number', styleOverride: styleIds.absenceCenterBlue });
-  xml = setCellValueInSheetXml(xml, 'L58', { value: zeroOrNum(att.mangkir), type: 'number', styleOverride: styleIds.absenceCenterBlue });
-  xml = setCellValueInSheetXml(xml, 'M58', { value: zeroOrNum(att.sdr), type: 'number', styleOverride: styleIds.absenceCenterBlue });
-  xml = setCellValueInSheetXml(xml, 'N58', { value: zeroOrNum(att.p_gaji), type: 'number', styleOverride: styleIds.absenceCenterBlue });
-  xml = setCellValueInSheetXml(xml, 'O58', { value: zeroOrNum(att.p_cuti), type: 'number', styleOverride: styleIds.absenceCenterBlue });
+  xml = setCellValueInSheetXml(xml, 'K58', { value: zeroOrNum(att.terlambat), type: 'number', styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'L58', { value: zeroOrNum(att.mangkir), type: 'number', styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'M58', { value: zeroOrNum(att.sdr), type: 'number', styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'N58', { value: zeroOrNum(att.p_gaji), type: 'number', styleResolver: centerResolver });
+  xml = setCellValueInSheetXml(xml, 'O58', { value: zeroOrNum(att.p_cuti), type: 'number', styleResolver: centerResolver });
   xml = setCellValueInSheetXml(xml, 'P58', { value: zeroOrNum(att.pulang_awal), type: 'number' });
-  xml = setCellValueInSheetXml(xml, 'R58', { value: zeroOrNum(att.cuti), type: 'number', styleOverride: styleIds.absenceCenterBlue });
+  xml = setCellValueInSheetXml(xml, 'R58', { value: zeroOrNum(att.cuti), type: 'number', styleResolver: centerResolver });
 
   xml = setCellValueInSheetXml(xml, 'T53', { value: numOrBlank(record.total_score), type: 'number' });
   xml = setCellValueInSheetXml(xml, 'T56', { value: String(record.step_plus ?? '') });
@@ -439,22 +688,13 @@ function makeUniqueSheetName(record, idx, usedNames) {
 }
 
 export async function fetchMasterPaTemplateBytes(url = TEMPLATE_URL) {
-  if (cachedTemplateBytes) return cachedTemplateBytes;
-  if (!templateFetchPromise) {
-    templateFetchPromise = fetch(url, { cache: 'force-cache' })
-      .then(async res => {
-        if (!res.ok) {
-          throw new Error(`Template Master Form PA tidak dapat dimuat (HTTP ${res.status}).`);
-        }
-        const buf = await res.arrayBuffer();
-        cachedTemplateBytes = new Uint8Array(buf);
-        return cachedTemplateBytes;
-      })
-      .finally(() => {
-        templateFetchPromise = null;
-      });
+  const separator = url.includes('?') ? '&' : '?';
+  const freshUrl = `${url}${separator}_t=${Date.now()}`;
+  const res = await fetch(freshUrl, { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error(`Template Master Form PA tidak dapat dimuat (HTTP ${res.status}).`);
   }
-  return templateFetchPromise;
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 export async function buildPaWorkbookBytesFromTemplate(templateZipBytes, recordsInput = []) {
@@ -466,24 +706,25 @@ export async function buildPaWorkbookBytesFromTemplate(templateZipBytes, records
   const entries = await parseZipBytes(templateZipBytes);
   const entryMap = new Map(entries.map(e => [e.name, e]));
 
-  const sheet2Entry = entryMap.get('xl/worksheets/sheet2.xml');
+  const targetMeta = resolveTargetWorksheetMeta(entryMap);
+  const targetSheetEntry = entryMap.get(targetMeta.sheetPath);
   const stylesEntry = entryMap.get('xl/styles.xml');
-  if (!sheet2Entry || !stylesEntry) {
-    throw new Error('Struktur sheet Baru pada Master Form PA tidak valid.');
+  if (!targetSheetEntry || !stylesEntry) {
+    throw new Error('Struktur sheet aktif pada Master Form PA tidak valid.');
   }
 
-  const templateSheetXml = textDecoder.decode(sheet2Entry.data);
-  const { stylesXml, styleIds } = appendCenteredScoreStyles(textDecoder.decode(stylesEntry.data));
-  stylesEntry.data = textEncoder.encode(stylesXml);
+  const templateSheetXml = textDecoder.decode(targetSheetEntry.data);
+  const styleCtx = createStyleContext(textDecoder.decode(stylesEntry.data));
 
   if (records.length === 1) {
-    const filledXml = populatePaSheetXml(templateSheetXml, records[0], styleIds);
-    sheet2Entry.data = textEncoder.encode(filledXml);
+    const filledXml = populatePaSheetXml(templateSheetXml, records[0], styleCtx);
+    targetSheetEntry.data = textEncoder.encode(filledXml);
+    stylesEntry.data = textEncoder.encode(styleCtx.toXml());
     return buildZipBytes(entries);
   }
 
-  const sheet2RelsEntry = entryMap.get('xl/worksheets/_rels/sheet2.xml.rels');
-  const sheet2RelsData = sheet2RelsEntry ? new Uint8Array(sheet2RelsEntry.data) : null;
+  const targetRelsEntry = entryMap.get(targetMeta.relsPath);
+  const targetRelsData = targetRelsEntry ? new Uint8Array(targetRelsEntry.data) : null;
 
   const baseEntries = entries.filter(e =>
     !e.name.startsWith('xl/worksheets/sheet') &&
@@ -496,35 +737,42 @@ export async function buildPaWorkbookBytesFromTemplate(templateZipBytes, records
   records.forEach((rec, idx) => {
     const sheetIndex = idx + 1;
     const sheetName = makeUniqueSheetName(rec, idx, usedNames);
-    const sheetXml = populatePaSheetXml(templateSheetXml, rec, styleIds);
+    const sheetXml = populatePaSheetXml(templateSheetXml, rec, styleCtx);
     const partPath = `xl/worksheets/sheet${sheetIndex}.xml`;
     baseEntries.push({
       name: partPath,
-      versionMadeBy: sheet2Entry.versionMadeBy,
-      versionNeeded: sheet2Entry.versionNeeded,
+      versionMadeBy: targetSheetEntry.versionMadeBy,
+      versionNeeded: targetSheetEntry.versionNeeded,
       method: 8,
-      modTime: sheet2Entry.modTime,
-      modDate: sheet2Entry.modDate,
+      modTime: targetSheetEntry.modTime,
+      modDate: targetSheetEntry.modDate,
       internalAttr: 0,
       externalAttr: 0,
       data: textEncoder.encode(sheetXml)
     });
-    if (sheet2RelsData) {
+    if (targetRelsData) {
       baseEntries.push({
         name: `xl/worksheets/_rels/sheet${sheetIndex}.xml.rels`,
-        versionMadeBy: sheet2Entry.versionMadeBy,
-        versionNeeded: sheet2Entry.versionNeeded,
+        versionMadeBy: targetSheetEntry.versionMadeBy,
+        versionNeeded: targetSheetEntry.versionNeeded,
         method: 8,
-        modTime: sheet2Entry.modTime,
-        modDate: sheet2Entry.modDate,
+        modTime: targetSheetEntry.modTime,
+        modDate: targetSheetEntry.modDate,
         internalAttr: 0,
         externalAttr: 0,
-        data: sheet2RelsData
+        data: targetRelsData
       });
     }
     sheetMetaList.push({ sheetIndex, sheetName, rId: `rIdSheet${sheetIndex}`, target: `worksheets/sheet${sheetIndex}.xml` });
   });
 
+  // Update xl/styles.xml with any cloned centered style variants
+  const stylesBaseEntry = baseEntries.find(e => e.name === 'xl/styles.xml');
+  if (stylesBaseEntry) {
+    stylesBaseEntry.data = textEncoder.encode(styleCtx.toXml());
+  }
+
+  const printAreaRange = targetMeta.printAreaRange || '$B$2:$X$63';
   const wbEntry = baseEntries.find(e => e.name === 'xl/workbook.xml');
   if (wbEntry) {
     let wbXml = textDecoder.decode(wbEntry.data);
@@ -533,11 +781,15 @@ export async function buildPaWorkbookBytesFromTemplate(templateZipBytes, records
     ).join('')}</sheets>`;
     const definedNamesTag = `<definedNames>${sheetMetaList.map((m, idx) => {
       const safeRefName = m.sheetName.replace(/'/g, "''");
-      return `<definedName name="_xlnm.Print_Area" localSheetId="${idx}">'${escapeXmlText(safeRefName)}'!$B$2:$X$63</definedName>`;
+      return `<definedName name="_xlnm.Print_Area" localSheetId="${idx}">'${escapeXmlText(safeRefName)}'!${escapeXmlText(printAreaRange)}</definedName>`;
     }).join('')}</definedNames>`;
     wbXml = wbXml.replace(/<workbookView\b[^>]*\/>/, '<workbookView xWindow="-120" yWindow="-120" windowWidth="29040" windowHeight="15720" firstSheet="0" activeTab="0"/>');
     wbXml = wbXml.replace(/<sheets>[\s\S]*?<\/sheets>/, sheetsTag);
-    wbXml = wbXml.replace(/<definedNames>[\s\S]*?<\/definedNames>/, definedNamesTag);
+    if (/<definedNames>[\s\S]*?<\/definedNames>/.test(wbXml)) {
+      wbXml = wbXml.replace(/<definedNames>[\s\S]*?<\/definedNames>/, definedNamesTag);
+    } else {
+      wbXml = wbXml.replace('</workbook>', `${definedNamesTag}</workbook>`);
+    }
     wbEntry.data = textEncoder.encode(wbXml);
   }
 

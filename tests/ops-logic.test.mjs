@@ -2091,10 +2091,9 @@ test('Merged Settings & Lead Map UI wiring contracts hold across index.html, adm
   assert.ok(!adminJs.includes('function renderSettings('), 'Duplicate renderSettings must be removed');
   assert.ok(!adminJs.includes('function positionManagerHtml('), 'Duplicate positionManagerHtml must be removed');
 
-  const formTabSlice = adminJs.slice(
-    adminJs.indexOf('function renderRecruitFormFieldsTab('),
-    adminJs.indexOf('/* ============================================================================\n * USER MANAGEMENT')
-  );
+  const recruitSettingsJs = fs.readFileSync('assets/js/views/admin-recruitment-settings.js', 'utf8');
+  const formTabStart = recruitSettingsJs.indexOf('function renderRecruitFormFieldsTab(');
+  const formTabSlice = formTabStart >= 0 ? recruitSettingsJs.slice(formTabStart) : '';
   assert.ok(formTabSlice.includes('id="ocr-feature-toggle"'), 'ID Card Scanning (OCR) toggle must live in /form Fields & Sections');
   assert.ok(formTabSlice.includes('templateManagerHtml('), 'Application Master HTML manager must live in /form Fields & Sections');
 
@@ -5093,6 +5092,163 @@ test('Phase 33: formatAppError distinguishes database/gateway timeouts (57014/52
   const netErr = formatAppError({ message: 'TypeError: Failed to fetch' });
   assert.match(netErr, /koneksi internet/i);
 });
+
+test('Phase 38: Report Absensi Staff rightmost H / POT / Total columns & flexible Settings', async () => {
+  const {
+    normalizeOpsSettings,
+    resolveStaffReportSummaryColumns,
+    computeStaffReportSummaryMetrics,
+    formatReportMetricNumber
+  } = await import('../assets/js/ops-settings-logic.js');
+
+  const def = normalizeOpsSettings({});
+  assert.equal(def.attendance.reportSummaryShowH, true);
+  assert.equal(def.attendance.reportSummaryShowPot, true);
+  assert.equal(def.attendance.reportSummaryShowTotal, true);
+  assert.equal(def.attendance.reportPotMultiplier, 0.5);
+
+  const colsDefault = resolveStaffReportSummaryColumns(def);
+  assert.deepEqual(colsDefault.columns.map(c => c.key), ['H', 'POT', 'TOTAL']);
+
+  const metrics = computeStaffReportSummaryMetrics({ H: 20, L: 3 }, def);
+  assert.equal(metrics.H, 20);
+  assert.equal(metrics.POT, 1.5);
+  assert.equal(metrics.TOTAL, 21.5);
+  assert.equal(formatReportMetricNumber(metrics.POT), '1.5');
+  assert.equal(formatReportMetricNumber(metrics.H), '20');
+
+  // Custom flexible multiplier & column toggles
+  const custom = normalizeOpsSettings({
+    attendance: {
+      reportSummaryShowH: true,
+      reportSummaryShowPot: true,
+      reportSummaryShowTotal: false,
+      reportPotMultiplier: 1
+    }
+  });
+  assert.deepEqual(resolveStaffReportSummaryColumns(custom).columns.map(c => c.key), ['H', 'POT']);
+  const customMetrics = computeStaffReportSummaryMetrics({ H: 22, L: 2 }, custom);
+  assert.equal(customMetrics.POT, 2);
+  assert.equal(customMetrics.TOTAL, 24);
+});
+
+test('Phase 38: Employee Asistance auto-detection (S >= 3, A >= 1), multi follow-ups, merge & export', async () => {
+  const {
+    ASSISTANCE_FOLLOW_UP_TYPES,
+    normalizeFollowUpList,
+    detectAssistanceCandidatesFromPeriodResult,
+    mergeAssistanceRecordsAndCandidates,
+    buildAssistanceExportAoa
+  } = await import('../assets/js/assistance-logic.js');
+
+  assert.deepEqual(ASSISTANCE_FOLLOW_UP_TYPES, ['Engagement', 'Teguran Lisan', 'Surat Peringatan']);
+
+  const periodResult = {
+    window: { startDate: '2026-12-01', endDate: '2026-12-16' },
+    summaries: [
+      {
+        employee_id: 'e1',
+        employee_no: 'ST 1001',
+        norm_nik: 'ST1001',
+        employee_name: 'AHMAD SICK',
+        department: 'PRODUKSI',
+        days: [
+          { work_date: '2026-12-02', code: 'S' },
+          { work_date: '2026-12-03', code: 'S' },
+          { work_date: '2026-12-04', code: 'S' }
+        ]
+      },
+      {
+        employee_id: 'e2',
+        employee_no: 'ST 1002',
+        norm_nik: 'ST1002',
+        employee_name: 'BUDI MANGKIR',
+        department: 'GUDANG',
+        days: [
+          { work_date: '2026-12-07', code: 'A' },
+          { work_date: '2026-12-08', code: 'H' }
+        ]
+      },
+      {
+        employee_id: 'e3',
+        employee_no: 'ST 1003',
+        norm_nik: 'ST1003',
+        employee_name: 'CITRA OK',
+        department: 'HRD',
+        days: [
+          { work_date: '2026-12-02', code: 'S' },
+          { work_date: '2026-12-03', code: 'S' }
+        ]
+      }
+    ]
+  };
+
+  const cands = detectAssistanceCandidatesFromPeriodResult(periodResult, { periodKey: '2026-12-01__2026-12-16' });
+  assert.equal(cands.length, 2);
+  assert.equal(cands.find(c => c.norm_nik === 'ST1001').trigger_code, 'S');
+  assert.equal(cands.find(c => c.norm_nik === 'ST1001').trigger_count, 3);
+  assert.equal(cands.find(c => c.norm_nik === 'ST1002').trigger_code, 'A');
+  assert.equal(cands.find(c => c.norm_nik === 'ST1002').trigger_count, 1);
+
+  const saved = [
+    {
+      id: 'uuid-1',
+      employee_no: 'ST 1002',
+      norm_nik: 'ST1002',
+      employee_name: 'BUDI MANGKIR',
+      alert_type: 'Mangkir (A) >= 1 Hari',
+      alert_source: 'auto',
+      trigger_code: 'A',
+      trigger_count: 1,
+      trigger_dates: ['2026-12-07'],
+      period_key: '2026-12-01__2026-12-16',
+      follow_ups: [
+        { type: 'Engagement', date: '2026-12-08', note: 'Klarifikasi WA' },
+        { type: 'Teguran Lisan', date: '2026-12-09', note: 'Pertemuan pagi' }
+      ],
+      feedback: 'Berjanji hadir teratur',
+      feedback_date: '2026-12-09',
+      notes: 'Dipantau 1 minggu',
+      status: 'closed'
+    },
+    {
+      id: 'uuid-manual',
+      employee_no: 'ST 1099',
+      norm_nik: 'ST1099',
+      employee_name: 'DODI MANUAL',
+      alert_type: 'Konseling Kinerja',
+      alert_source: 'manual',
+      trigger_code: 'MANUAL',
+      period_key: '2026-12-01__2026-12-16',
+      follow_ups: [{ type: 'Surat Peringatan', date: '2026-12-10', note: 'SP 1' }],
+      feedback: 'Diterima',
+      feedback_date: '2026-12-10',
+      notes: '-',
+      status: 'in_progress'
+    }
+  ];
+
+  const merged = mergeAssistanceRecordsAndCandidates(saved, cands, { periodKey: '2026-12-01__2026-12-16' });
+  assert.equal(merged.length, 3);
+  const autoUnsaved = merged.find(r => r.norm_nik === 'ST1001');
+  assert.equal(autoUnsaved.isUnsavedAuto, true);
+  assert.equal(autoUnsaved.alert_type, 'Sakit >= 3 Hari');
+  const existingAuto = merged.find(r => r.norm_nik === 'ST1002');
+  assert.equal(existingAuto.follow_ups.length, 2);
+  assert.equal(existingAuto.follow_ups[1].type, 'Teguran Lisan');
+
+  const multi = normalizeFollowUpList([
+    { type: 'engagement', date: '2026-12-01' },
+    { type: 'Surat Peringatan', date: '15-12-2026', note: 'SP1' }
+  ]);
+  assert.equal(multi.length, 2);
+  assert.equal(multi[1].date, '2026-12-15');
+
+  const aoa = buildAssistanceExportAoa(merged);
+  assert.deepEqual(aoa[0], ['No', 'Nama', 'NIK', 'Jenis Alert', 'Jenis Tindak lanjut / tanggal', 'Feed back / tanggal', 'Keterangan']);
+  assert.equal(aoa.length, 4);
+});
+
 
 
 

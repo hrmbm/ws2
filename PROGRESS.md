@@ -1476,3 +1476,78 @@
   - Menambahkan unit & architectural tests Phase 37 di `tests/pa-logic.test.mjs` dan `tests/perf-arch.test.mjs`.
   - Menjalankan `node --test tests/ops-logic.test.mjs tests/pa-logic.test.mjs tests/perf-arch.test.mjs`, double-stamp `version.json`, `npm run build`, `compile_applet`, `lint_applet`, dan pengecekan server port `3000`.
 
+
+---
+
+## Phase 38: Perbaikan `formatDmyFast` & `Recruitment Settings`, Kolom `H / POT / Total` Report Staff, Audit Ekstra Meal & PA + Master Excel Dinamis, Menu `Employee Asistance`, & Optimasi Ringan
+
+### Segment 0: Hasil Reading, Audit Database Live & Plan Eksekusi
+- [x] **Sub-Segment 0.1 (Hasil Reading Kode & Audit Live Supabase)**:
+  1. **Bug `formatDmyFast is not defined`**:
+     - `dmyCache` dan `formatDmyFast` didefinisikan secara lokal di dalam `renderStaffManagementView()` (`assets/js/views/ops-staff-views.js:141-150`), lalu dipanggil di luar scope pada `renderStaffReportsView()` (`assets/js/views/ops-staff-views.js:1773`). Perbaikan: naikkan `dmyCache` + `formatDmyFast()` ke scope modul `ops-staff-views.js`.
+  2. **Audit Phase 37**:
+     - Terkonfirmasi selesai di kode dan database live (`ops-pa-views.js` persisten `#paWorkspaceRoot`, debounce preview 150ms, tanpa `.ops-kpi-4` / `.drv-report-card-meta`, indeks $O(R)$ `indexMonthlyRecapsByNik` di `pa-logic.js`, RPC `get_pa_workspace_bundle_rpc` `v32` aktif di live DB, 22/22 `tests/perf-arch.test.mjs` lulus).
+  3. **Kolom Akhir Report Absensi Staff (`H`, `POT`, `Total`)**:
+     - `ops-settings-logic.js` sudah memiliki `holidayCreditWeight: 0.5` dan `includeHInReportTotals`, namun belum ada grup kolom akhir `H`, `POT` (`L × pengali`, default `0.5`), dan `Total` (`H + POT`) yang fleksibel diatur (toggle tampil/sembunyi & pengali `POT`) di System Settings.
+  4. **Konfirmasi Ekstra Meal & PA (`P. Gaji`, `Disiplin`, 3 Kategori Bobot, Master Excel)**:
+     - **Ekstra Meal**: `attendance-logic.js`, `ops-settings-logic.js`, dan SQL `v32` selaras 4 lapis: Senin–Jumat mulai `17:00`, Sabtu mulai `15:00`, hari libur/Minggu/`OFF` tidak dihitung; min `2` jam (`+6.000` / `+6.000` / `+8.000` / `+10.000` per 2 jam) termasuk flag `[LEWAT_HARI]` (`check_out` pagi hari berikutnya).
+     - **`P. Gaji` & `Disiplin` (`aspect_6`)**: Di `pa-logic.js` & SQL `v32`, kolom `P. Gaji` pada Master PA terisi dari kode absensi **`I` (`Ijin tidak masuk kerja` / potong gaji)** dari rekap Jan–Nov (`staff_attendance_monthly_recaps.i_days`) + periode Des. Skor `Disiplin` dihitung otomatis dari rekap 1 tahun + `warnings` (`TgrnTertulis`, `SP1`–`SP3`) dengan normalisasi 12 bulan. Master `Form (2).xlsx` memakai 3 jangkar kategori (`Kurang`, `Cukup`, `Baik`) dengan pita transisi (`(+)`), namun `pa-xlsx-client.js` & `pa-xlsx-exporter.mjs` sebelumnya men-hardcode style ID (`s="96"`, `fontId="9"`), path `sheet2.xml`, merge statis, serta `force-cache` sehingga perubahan format pada `Master Form PA/Form (2).xlsx` tidak otomatis terbaca/terbawa.
+  5. **Bug `STAGE2_SECTION_META is not defined` (Recruitment Settings)**:
+     - `assets/js/views/admin-recruitment-settings.js` sudah dipisah untuk semua 5 tab Recruitment Settings, tetapi `admin.js:7113` masih mengeksekusi salinan fungsi lama `renderRecruitmentSettings` (~1.640 baris duplikat) yang kehilangan import `STAGE2_SECTION_META`. Mengalihkan `renderRecruitmentSettings()` ke lazy-loader `loadAdminRecruitmentSettingsModule()` dan menghapus kode duplikat lama memulihkan Recruitment Settings sekaligus meringankan `admin.js` (~68 KB lebih ringan).
+  6. **Audit Database untuk Menu Baru `Employee Asistance`**:
+     - Pemeriksaan live pada `staff_attendance_reviews` + `attendance_raw_events` serta `staff_attendance_monthly_recaps` (`s_days >= 3` ada `51` baris Jan–Nov, Des ada kasus `S` & `A`). Tabel baru `employee_assistance_records` + RPC `get_employee_assistance_bundle_rpc` akan memindai `S >= 3 hari` dan `A >= 1 hari`, mendukung input manual maupun sinkronisasi otomatis tanpa menimpa tindak lanjut/feedback/keterangan, serta mendukung tindak lanjut multipel (`Engagement`, `Teguran Lisan`, `Surat Peringatan` + tanggal).
+- [x] **Sub-Segment 0.2 (Plan Eksekusi Phase 38)**:
+  1. **Segment 1 — Perbaikan Cepat Bug & Ringan (`formatDmyFast` + `Recruitment Settings`)**:
+     - Pindahkan `dmyCache` / `formatDmyFast` ke top-level `ops-staff-views.js`.
+     - Delegasikan `renderRecruitmentSettings()` di `admin.js` ke `loadAdminRecruitmentSettingsModule()`, hapus duplikat lama (~68 KB lebih ringan).
+  2. **Segment 2 — Kolom Akhir Report Absensi Staff (`H`, `POT`, `Total`) Fleksibel**:
+     - Tambah parameter fleksibel di `ops-settings-logic.js` + UI `ops-settings-views.js` (`Tampilkan H`, `Tampilkan POT`, `Tampilkan Total`, `Pengali POT per L` default `0.5`).
+     - Terapkan pada `ops-staff-views.js` (layar, Print/PDF, & Export Excel, baik periode aktif maupun rekap historis HRMS).
+  3. **Segment 3 — Penyelarasan PA & Master Excel Dinamis (`Master Form PA/Form (2).xlsx`)**:
+     - Rapikan redaksi minor rubrik PA pada `pa-logic.js`.
+     - Ubah `pa-xlsx-client.js` & `scripts/pa-xlsx-exporter.mjs` agar dinamis membaca sheet aktif & `Print_Area` dari `xl/workbook.xml`, mengkloning style sel milik user dari `xl/styles.xml` (tanpa menimpa font/warna/border master), membuat tag `<c>` yang kosong bila diperlukan (mis. `D6`), menghindari bentrok merge, dan mem-bypass cache browser (`cache: 'no-store'`).
+  4. **Segment 4 — Menu Baru Attendance Suite: `Employee Asistance`**:
+     - Migrasi Supabase `v33` (`employee_assistance_records`, RLS `is_portal_admin()`, `get_employee_assistance_bundle_rpc`), modul logika murni `assets/js/assistance-logic.js`, view lazy `assets/js/views/ops-assistance-views.js`, navigasi sidebar `index.html` + `workspace-logic.js` + `admin.js` (UI bersih tanpa panduan berlebih).
+  5. **Segment 5 — Optimasi Ringan, Unit Test, Version Stamp, Compile, Lint & Verifikasi Live Server**:
+     - Tambah uji unit & arsitektur di `tests/`, perbarui `PROGRESS.md`, jalankan `stamp-version.mjs`, tes lengkap, `compile_applet` + `lint_applet`, dan cek live port `3000`.
+
+### Segment 1: Perbaikan Bug `formatDmyFast` & Pemulihan `Recruitment Settings`
+- [x] **Sub-Segment 1.1 (`formatDmyFast` Scope Hoisting)**:
+  - Menaikkan `dmyCache` dan `formatDmyFast(iso)` ke scope atas modul `assets/js/views/ops-staff-views.js` dan menghapus duplikasi lokal di `renderStaffManagementView()` sehingga `renderStaffReportsView()` tidak lagi melempar `ReferenceError: formatDmyFast is not defined`.
+- [x] **Sub-Segment 1.2 (Pemulihan `Recruitment Settings` & Pemangkasan `admin.js`)**:
+  - Memverifikasi seluruh `29` properti `ctx` yang digunakan oleh `assets/js/views/admin-recruitment-settings.js` dan `assets/js/views/admin-recruit-vacancies.js`.
+  - Mengganti fungsi duplikat lama `renderRecruitmentSettings` (~1.600 baris yang kehilangan `STAGE2_SECTION_META`) di `assets/js/admin.js` dengan delegasi lazy-load ke `loadAdminRecruitmentSettingsModule()` (memulihkan seluruh 5 tab Recruitment Settings sekaligus meringankan `admin.js` ~68 KB).
+
+### Segment 2: Kolom Akhir Report Absensi Staff (`H`, `POT`, `Total`) Fleksibel
+- [x] **Sub-Segment 2.1 (Pengaturan Fleksibel di `ops-settings-logic.js` & `ops-settings-views.js`)**:
+  - Menambahkan parameter `reportSummaryShowH` (default `true`), `reportSummaryShowPot` (default `true`), `reportSummaryShowTotal` (default `true`), dan `reportPotMultiplier` (default `0.5`) di `DEFAULT_OPS_SETTINGS.attendance` & `normalizeOpsSettings()`.
+  - Menambahkan fungsi `resolveStaffReportSummaryColumns`, `computeStaffReportSummaryMetrics`, dan `formatReportMetricNumber` (`H = Hadir`, `POT = L × pengali`, `Total = H + POT`).
+  - Menambahkan input pengali POT dan checkbox toggle `H` / `POT` / `Total` pada Tab 1 System Settings & menyimpan via `#ops-set-save`.
+- [x] **Sub-Segment 2.2 (Integrasi Kolom Akhir Report Absensi Staff `ops-staff-views.js` & `workspace.css`)**:
+  - Menampilkan kolom paling kanan `H`, `POT`, `Total` secara fleksibel (sesuai pengaturan Settings) pada `Report Absensi Staff` periode aktif maupun rekap historis HRMS, termasuk baris grand total `tfoot`, Cetak/PDF, dan Export Excel (`.xlsx`), beserta styling pemisah halus `.stf-summary-end-th/.stf-summary-end-td`.
+
+### Segment 3: Konfirmasi & Penyelarasan PA + Master Excel Dinamis (`Master Form PA/Form (2).xlsx`)
+- [x] **Sub-Segment 3.1 (Penyelarasan Redaksi Rubrik PA `pa-logic.js`)**:
+  - Merapikan typo redaksi deskripsi Excel pada rubrik `Disiplin` (`3xi` -> `3x`, `maksimal 2x atau lebih` -> `maksimal 2x`) tanpa mengubah formula bobot atau batas 3 kategori (`Kurang`, `Cukup`, `Baik` + pita transisi `(+)`).
+- [x] **Sub-Segment 3.2 (Dinamisasi Exporter Master Form PA di `pa-xlsx-client.js` & `scripts/pa-xlsx-exporter.mjs`)**:
+  - Menambahkan `resolveTargetWorksheetMeta()` untuk membaca `xl/workbook.xml` + `xl/_rels/workbook.xml.rels` secara dinamis (memilih sheet aktif `Baru` / non-hidden pertama & mengekstrak `_xlnm.Print_Area` aktif).
+  - Menambahkan `createStyleContext()` & `ensureCentered()` agar sel skor/peringatan/absensi mengkloning style `<xf>` asli milik Master (`fontId`, `fillId`, `borderId`, `numFmtId`, `wrapText`) dari `xl/styles.xml` — sehingga perubahan warna, font, ukuran, atau border pada `Master Form PA/Form (2).xlsx` otomatis terbawa saat ekspor.
+  - Memperbaiki `ensureMergesInSheetXml()` dengan deteksi overlap (`rangesOverlap`), memperbaiki `setCellValueInSheetXml()` agar menyisipkan sel `<c r="...">` baru ke dalam `<row>` jika sebelumnya kosong, serta menggunakan `fetch(..., { cache: 'no-store' })` anti-cache pada `pa-xlsx-client.js`.
+  - Terverifikasi 11/11 uji `tests/pa-logic.test.mjs` lulus beserta smoke test workbook tunggal & batch.
+
+### Segment 4: Menu Baru Attendance Suite — `Employee Asistance`
+- [x] **Sub-Segment 4.1 (Audit Tabel Live & Migrasi SQL `v33` + Deploy Supabase)**:
+  - Memeriksa kolom aktual tabel `staff_attendance_reviews` (`final_code`, `auto_code`, `employee_no`), `employees` (`is_active`, `employment_status`), dan `staff_attendance_monthly_recaps`.
+  - Membuat `database/migrations/20261229_hrga_v33_employee_assistance.sql`: tabel `public.employee_assistance_records`, indeks unik `(norm_nik, period_key, trigger_code)` untuk sinkronisasi otomatis tanpa menimpa tindak lanjut/feedback/keterangan, kebijakan RLS `is_portal_admin()`, dan RPC `get_employee_assistance_bundle_rpc(p_start_date, p_end_date)`.
+  - Mendeploy `v33` ke Supabase live & memverifikasi eksekusi RPC sebagai sesi admin (`171` karyawan aktif, kandidat otomatis `A >= 1 hari` terdeteksi akurat).
+- [x] **Sub-Segment 4.2 (Modul Logika & View `Employee Asistance` + Navigasi)**:
+  - Membuat modul logika murni `assets/js/assistance-logic.js` (`ASSISTANCE_FOLLOW_UP_TYPES`: `Engagement`, `Teguran Lisan`, `Surat Peringatan`; deteksi `S >= 3` & `A >= 1`; merge otomatis + manual tanpa menimpa tindak lanjut/feedback/keterangan; dukungan multipel tindak lanjut + tanggal; `buildAssistanceExportAoa`).
+  - Membuat view lazy `assets/js/views/ops-assistance-views.js` beserta styling `.ast-*` di `assets/css/workspace.css` dengan kolom tepat: `No`, `Nama`, `NIK`, `Jenis Alert`, `Jenis Tindak lanjut / tanggal`, `Feed back / tanggal`, `Keterangan` (UI bersih tanpa panduan berlebih).
+  - Memasang navigasi `Employee Asistance` di `index.html`, `assets/js/workspace-logic.js`, `assets/js/admin.js`, dan `tests/perf-arch.test.mjs` tanpa menambah ekspor `ops-views.js`. Verifikasi sementara `95/95` tes lulus.
+
+### Segment 5: Optimasi Ringan, Tes Regresi Phase 38, Version Stamp & Verifikasi Live
+- [x] **Sub-Segment 5.1 (Tes Regresi Phase 38, Double-Stamp & Build Verification)**:
+  - Menambahkan unit & architectural tests Phase 38 pada `tests/ops-logic.test.mjs`, `tests/pa-logic.test.mjs`, dan `tests/perf-arch.test.mjs` (`99/99` tes lulus).
+  - Menjalankan audit ringan/AR (`ops-views.js` tetap `< 8 KB` / `35` ekspor, `admin.js` terpangkas menjadi `~372 KB`, lazy module `ops-assistance-views.js`, nol secret token bocor).
+  - Menjalankan double-stamp `node scripts/stamp-version.mjs` (`20261124-hrga-workspace-22-9ff77a83ba`), `npm run build`, `compile_applet` + `lint_applet`, dan pengecekan server port `3000`.
+

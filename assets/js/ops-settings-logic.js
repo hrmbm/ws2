@@ -316,6 +316,10 @@ export const DEFAULT_OPS_SETTINGS = {
     preserveConfirmedReviews: true,
     includeHInReportTotals: false,
     staffReportTotalColumns: [...DEFAULT_STAFF_REPORT_TOTAL_COLUMNS],
+    reportSummaryShowH: true,
+    reportSummaryShowPot: true,
+    reportSummaryShowTotal: true,
+    reportPotMultiplier: 0.5,
     sourcePriority: ['mitra_transaksi', 'laporan_absensi_sync', 'mitra_presensi', 'radin_xlsx'],
     workSchedules: structuredClone(DEFAULT_WORK_SCHEDULES),
     codebook: { ...DEFAULT_STAFF_CODEBOOK }
@@ -687,6 +691,10 @@ export function normalizeOpsSettings(raw = {}) {
       preserveConfirmedReviews: att.preserveConfirmedReviews !== false,
       includeHInReportTotals,
       staffReportTotalColumns: rawCols.length ? rawCols : defaultCols,
+      reportSummaryShowH: att.reportSummaryShowH !== false,
+      reportSummaryShowPot: att.reportSummaryShowPot !== false,
+      reportSummaryShowTotal: att.reportSummaryShowTotal !== false,
+      reportPotMultiplier: sanitizeNum(att.reportPotMultiplier, defAtt.reportPotMultiplier, 0, 5),
       sourcePriority: Array.isArray(att.sourcePriority) && att.sourcePriority.length
         ? att.sourcePriority.map(s => String(s || '').trim()).filter(Boolean)
         : [...defAtt.sourcePriority],
@@ -878,5 +886,51 @@ export function formatStaffMealCellBadge(day = {}, settingsOrAttCfg = DEFAULT_OP
   if (exUnits > 0) return `Ex ${exUnits}`;
   if (day.check_in || day.check_out) return '-';
   return codeRaw || '-';
+}
+
+export function formatReportMetricNumber(val = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '0';
+  const rounded = Math.round(n * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+export function resolveStaffReportSummaryColumns(settingsOrAttCfg = DEFAULT_OPS_SETTINGS) {
+  const att = settingsOrAttCfg?.attendance
+    ? normalizeOpsSettings(settingsOrAttCfg).attendance
+    : {
+        ...DEFAULT_OPS_SETTINGS.attendance,
+        ...(settingsOrAttCfg && typeof settingsOrAttCfg === 'object' ? settingsOrAttCfg : {})
+      };
+  const cols = [];
+  if (att.reportSummaryShowH !== false) cols.push({ key: 'H', label: 'H' });
+  if (att.reportSummaryShowPot !== false) cols.push({ key: 'POT', label: 'POT' });
+  if (att.reportSummaryShowTotal !== false) cols.push({ key: 'TOTAL', label: 'Total' });
+  return {
+    columns: cols,
+    multiplier: sanitizeNum(att.reportPotMultiplier, 0.5, 0, 5),
+    showH: att.reportSummaryShowH !== false,
+    showPot: att.reportSummaryShowPot !== false,
+    showTotal: att.reportSummaryShowTotal !== false
+  };
+}
+
+export function computeStaffReportSummaryMetrics(countsOrRow = {}, settingsOrAttCfg = DEFAULT_OPS_SETTINGS) {
+  const att = settingsOrAttCfg?.attendance
+    ? normalizeOpsSettings(settingsOrAttCfg).attendance
+    : {
+        ...DEFAULT_OPS_SETTINGS.attendance,
+        ...(settingsOrAttCfg && typeof settingsOrAttCfg === 'object' ? settingsOrAttCfg : {})
+      };
+  const mult = sanitizeNum(att.reportPotMultiplier, 0.5, 0, 5);
+  const src = countsOrRow && typeof countsOrRow === 'object'
+    ? (countsOrRow.counts && typeof countsOrRow.counts === 'object' ? countsOrRow.counts : countsOrRow)
+    : {};
+  const hRaw = Number(src.H ?? src.h_days ?? 0);
+  const lRaw = Number(src.L ?? src.l_days ?? 0);
+  const H = Number.isFinite(hRaw) ? Math.round(hRaw * 100) / 100 : 0;
+  const POT = Number.isFinite(lRaw) ? Math.round(lRaw * mult * 100) / 100 : 0;
+  const TOTAL = Math.round((H + POT) * 100) / 100;
+  return { H, POT, TOTAL, multiplier: mult };
 }
 

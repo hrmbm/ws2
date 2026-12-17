@@ -3333,6 +3333,7 @@ export const PORTAL_MENU_GROUPS = [
       { view: 'attendanceStaffManagement', label: 'Staff · Attendance Management' },
       { view: 'attendanceStaffReports', label: 'Staff · Reports' },
       { view: 'performanceAppraisal', label: 'Staff · Performance Appraisal' },
+      { view: 'employeeAssistance', label: 'Staff · Employee Asistance' },
       { view: 'attendanceDriverSchedule', label: 'Drivers · Manual Schedule' },
       { view: 'attendanceDriverManagement', label: 'Drivers · Attendance Management' },
       { view: 'attendanceDriverReports', label: 'Drivers · Reports' }

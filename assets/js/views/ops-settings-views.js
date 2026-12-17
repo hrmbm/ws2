@@ -285,6 +285,7 @@ export async function renderOpsSettingsView(host, ctx) {
             <label class="ops-field"><span>Bobot Potongan Terlambat (T)</span><input id="set-att-tweight" type="number" step="0.05" class="input" value="${s.attendance.latePenaltyWeight}"></label>
             <label class="ops-field"><span>Kredit Masuk Hari Libur</span><input id="set-att-hweight" type="number" step="0.05" class="input" value="${s.attendance.holidayCreditWeight}"></label>
             <label class="ops-field"><span>Ambang SP (Rasio Ketidakhadiran)</span><input id="set-att-warn" type="number" step="0.01" class="input" value="${s.attendance.warningAbsenceThreshold}"></label>
+            <label class="ops-field"><span>Pengali POT Report Staff (L &times; N)</span><input id="set-att-pot-mult" type="number" step="0.05" min="0" max="5" class="input" value="${s.attendance.reportPotMultiplier ?? 0.5}"></label>
             <label class="ops-field"><span>Default Hari Tanpa Tap</span>
               <select id="set-att-nopunch" class="input">
                 <option value="PERLU_PEMERIKSAAN_HR" ${s.attendance.autoMarkNoPunchAs === 'PERLU_PEMERIKSAAN_HR' ? 'selected' : ''}>Perlu Penyesuaian HR</option>
@@ -303,7 +304,10 @@ export async function renderOpsSettingsView(host, ctx) {
             <label class="ops-check"><input id="set-att-exempt-drv" type="checkbox" ${s.attendance.exemptDriverLateFlag ? 'checked' : ''}> <span>Kecualikan Driver dari flag Terlambat (T)</span></label>
             <label class="ops-check"><input id="set-att-lock-rev" type="checkbox" ${s.attendance.preserveConfirmedReviews ? 'checked' : ''}> <span>Kunci penyesuaian HR terkonfirmasi</span></label>
             <label class="ops-check"><input id="set-att-meal-manual-h" type="checkbox" ${s.attendance.mealAutoOnManualHadir ? 'checked' : ''}> <span>Otomatis Uang Makan saat manual H tanpa tap</span></label>
-            <label class="ops-check"><input id="set-att-rep-inc-h" type="checkbox" ${s.attendance.includeHInReportTotals ? 'checked' : ''}> <span>Tampilkan kolom Total H pada Report Absensi</span></label>
+            <label class="ops-check"><input id="set-att-rep-inc-h" type="checkbox" ${s.attendance.includeHInReportTotals ? 'checked' : ''}> <span>Tampilkan kolom H pada grup kode Report Absensi</span></label>
+            <label class="ops-check"><input id="set-att-rep-sum-h" type="checkbox" ${s.attendance.reportSummaryShowH !== false ? 'checked' : ''}> <span>Tampilkan kolom akhir H pada Report Absensi</span></label>
+            <label class="ops-check"><input id="set-att-rep-sum-pot" type="checkbox" ${s.attendance.reportSummaryShowPot !== false ? 'checked' : ''}> <span>Tampilkan kolom akhir POT pada Report Absensi</span></label>
+            <label class="ops-check"><input id="set-att-rep-sum-total" type="checkbox" ${s.attendance.reportSummaryShowTotal !== false ? 'checked' : ''}> <span>Tampilkan kolom akhir Total (H + POT)</span></label>
           </div>
           <div class="ops-subbox" style="margin-top:12px">
             <div class="ops-head" style="margin-bottom:8px">
@@ -2068,6 +2072,10 @@ export async function renderOpsSettingsView(host, ctx) {
           exemptReholzSurabayaFromMeal: Boolean(host.querySelector('#set-att-exempt-reholz-sby')?.checked),
           includeHInReportTotals,
           staffReportTotalColumns,
+          reportSummaryShowH: Boolean(host.querySelector('#set-att-rep-sum-h')?.checked),
+          reportSummaryShowPot: Boolean(host.querySelector('#set-att-rep-sum-pot')?.checked),
+          reportSummaryShowTotal: Boolean(host.querySelector('#set-att-rep-sum-total')?.checked),
+          reportPotMultiplier: host.querySelector('#set-att-pot-mult')?.value ?? 0.5,
           codebook,
           mitraLateCutoffTime: host.querySelector('#set-att-mitra-late').value,
           radinLateCutoffTime: host.querySelector('#set-att-radin-late').value,
